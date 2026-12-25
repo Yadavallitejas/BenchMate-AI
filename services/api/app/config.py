@@ -20,6 +20,21 @@ DEFAULT_LOCALHOST_ORIGINS: tuple[str, ...] = (
     "http://127.0.0.1:5173",
 )
 
+_PLACEHOLDER_MARKERS = (
+    "replace_me",
+    "replace_with_",
+    "your_sarvam_api_key",
+)
+
+
+def _is_placeholder(value: str | None) -> bool:
+    if value is None:
+        return True
+    cleaned = value.strip().lower()
+    if not cleaned:
+        return True
+    return any(cleaned == marker or cleaned.startswith(marker) for marker in _PLACEHOLDER_MARKERS)
+
 
 class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
@@ -38,6 +53,15 @@ class Settings(BaseSettings):
 
     # Backend-only secret; never returned to clients or logged.
     sarvam_api_key: SecretStr | None = Field(default=None)
+    sarvam_base_url: str = Field(default="https://api.sarvam.ai")
+    sarvam_stt_model: str = Field(default="saaras:v4")
+    sarvam_chat_model: str = Field(default="sarvam-105b")
+    sarvam_tts_model: str = Field(default="bulbul:v4-flash")
+    # Must be explicitly configured from the official Bulbul v4 voice catalogue; never invented.
+    sarvam_tts_speaker_te: str | None = Field(default=None)
+    sarvam_tts_speaker_en: str | None = Field(default=None)
+    sarvam_timeout_seconds: float = Field(default=20.0, gt=0.5, le=60.0)
+    sarvam_max_retries: int = Field(default=2, ge=0, le=3)
 
     @property
     def cors_origins(self) -> List[str]:
@@ -67,11 +91,16 @@ class Settings(BaseSettings):
     def sarvam_key_configured(self) -> bool:
         if self.sarvam_api_key is None:
             return False
-        value = self.sarvam_api_key.get_secret_value().strip()
-        if not value:
-            return False
-        return value.lower() not in {
-            "replace_me",
-            "replace_with_your_sarvam_api_key",
-            "your_sarvam_api_key",
-        }
+        return not _is_placeholder(self.sarvam_api_key.get_secret_value())
+
+    def get_sarvam_api_key(self) -> str | None:
+        if not self.sarvam_key_configured or self.sarvam_api_key is None:
+            return None
+        return self.sarvam_api_key.get_secret_value().strip()
+
+    def get_tts_speaker(self, language_code: str) -> str | None:
+        raw = self.sarvam_tts_speaker_te if language_code == "te-IN" else self.sarvam_tts_speaker_en
+        if _is_placeholder(raw):
+            return None
+        assert raw is not None
+        return raw.strip()

@@ -62,13 +62,77 @@ CREATE TABLE IF NOT EXISTS sessions (
     locale TEXT NOT NULL CHECK (locale IN ('en-IN', 'te-IN')),
     status TEXT NOT NULL,
     calibration_json TEXT NULL,
+    safety_latch_json TEXT NULL,
     started_at TEXT NOT NULL,
     ended_at TEXT NULL,
     FOREIGN KEY (experiment_id) REFERENCES experiments(id)
 );
 
+CREATE TABLE IF NOT EXISTS telemetry_samples (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    sequence INTEGER NOT NULL,
+    source TEXT NOT NULL CHECK (source IN ('physical', 'simulation')),
+    device_id TEXT NOT NULL,
+    led_output INTEGER NOT NULL,
+    led_sense_mv REAL NOT NULL,
+    computed_current_ma REAL NOT NULL,
+    payload_json TEXT NOT NULL,
+    observed_at TEXT NOT NULL,
+    FOREIGN KEY (session_id) REFERENCES sessions(id)
+);
+
+CREATE TABLE IF NOT EXISTS diagnostic_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    rule_code TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    evidence_json TEXT NOT NULL,
+    certainty TEXT NOT NULL,
+    message TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (session_id) REFERENCES sessions(id)
+);
+
+CREATE TABLE IF NOT EXISTS test_runs (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    test_code TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    requested_by TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'cancelled', 'blocked')),
+    command_json TEXT NULL,
+    created_at TEXT NOT NULL,
+    approved_at TEXT NULL,
+    result_json TEXT NULL,
+    FOREIGN KEY (session_id) REFERENCES sessions(id)
+);
+
+CREATE TABLE IF NOT EXISTS chat_turns (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+    text TEXT NOT NULL,
+    language_code TEXT NOT NULL,
+    sarvam_request_id TEXT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (session_id) REFERENCES sessions(id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_sessions_started_at ON sessions(started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_telemetry_session_observed ON telemetry_samples(session_id, observed_at DESC);
+CREATE INDEX IF NOT EXISTS idx_telemetry_session_seq ON telemetry_samples(session_id, sequence DESC);
+CREATE INDEX IF NOT EXISTS idx_diagnostics_session_created ON diagnostic_events(session_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_test_runs_session_created ON test_runs(session_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_chat_turns_session_created ON chat_turns(session_id, created_at ASC);
 """
+
+
+def _ensure_column(conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:
+    cols = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if column not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
 
 def connect_sqlite(sqlite_path: str) -> sqlite3.Connection:
@@ -86,6 +150,8 @@ def init_db(sqlite_path: str) -> None:
     conn = connect_sqlite(sqlite_path)
     try:
         conn.executescript(SCHEMA_SQL)
+        # Lightweight forward migration for Phase 1 SQLite files.
+        _ensure_column(conn, "sessions", "safety_latch_json", "TEXT NULL")
         for exp in SEED_EXPERIMENTS:
             conn.execute(
                 """

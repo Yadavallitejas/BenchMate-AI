@@ -1,8 +1,20 @@
 import type {
+  AllowedTestCode,
+  CalibrationRecord,
+  ChatTurnRecord,
+  DiagnosticResult,
   ExperimentSummary,
   HealthResponse,
   SessionCreateRequest,
+  SessionLocale,
+  SessionReportResponse,
   SessionResponse,
+  SpeechResponse,
+  TelemetryIngestResponse,
+  TelemetryV1,
+  TestRunResponse,
+  TranscribeResponse,
+  TutorTurnResponse,
 } from "./types";
 
 const DEFAULT_API_BASE_URL = "http://localhost:8000";
@@ -10,6 +22,11 @@ const DEFAULT_API_BASE_URL = "http://localhost:8000";
 export const API_BASE_URL = (
   import.meta.env.VITE_API_BASE_URL?.trim() || DEFAULT_API_BASE_URL
 ).replace(/\/+$/, "");
+
+export function getSessionEventsWsUrl(sessionId: string): string {
+  const wsBase = API_BASE_URL.replace(/^http/i, (m) => (m.toLowerCase() === "https" ? "wss" : "ws"));
+  return `${wsBase}/api/v1/sessions/${encodeURIComponent(sessionId)}/events`;
+}
 
 export type ApiErrorKind = "offline" | "http" | "timeout";
 
@@ -87,4 +104,123 @@ export const benchmateApi = {
     }),
   getSession: (sessionId: string) =>
     requestJson<SessionResponse>(`/api/v1/sessions/${encodeURIComponent(sessionId)}`),
+  ingestTelemetry: (sessionId: string, frame: TelemetryV1) =>
+    requestJson<TelemetryIngestResponse>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/telemetry`,
+      {
+        method: "POST",
+        body: JSON.stringify(frame),
+      }
+    ),
+  getDiagnosis: (sessionId: string) =>
+    requestJson<DiagnosticResult>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/diagnosis`),
+  calibrateSession: (sessionId: string, tolerancePct = 0.35, minSamples = 20) =>
+    requestJson<CalibrationRecord>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/calibrate`,
+      {
+        method: "POST",
+        body: JSON.stringify({ tolerance_pct: tolerancePct, min_samples: minSamples }),
+      }
+    ),
+  proposeTest: (
+    sessionId: string,
+    payload: { test_code: AllowedTestCode; reason: string; requested_by?: "learner" }
+  ) =>
+    requestJson<TestRunResponse>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/tests/propose`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+  listTestRuns: (sessionId: string) =>
+    requestJson<TestRunResponse[]>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/tests`),
+  approveTest: (sessionId: string, testId: string) =>
+    requestJson<TestRunResponse>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/tests/${encodeURIComponent(testId)}/approve`,
+      { method: "POST" }
+    ),
+  cancelTest: (sessionId: string, testId: string) =>
+    requestJson<TestRunResponse>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/tests/${encodeURIComponent(testId)}/cancel`,
+      { method: "POST" }
+    ),
+  acknowledgeSafety: (
+    sessionId: string,
+    payload: { inspected_output_off: boolean; confirmed_470_ohm_present: boolean }
+  ) =>
+    requestJson<SessionResponse>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/safety/acknowledge`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+  getReport: (sessionId: string) =>
+    requestJson<SessionReportResponse>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/report`),
+  listTurns: (sessionId: string) =>
+    requestJson<ChatTurnRecord[]>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/turns`),
+  submitTurn: (sessionId: string, payload: { message: string; language_code: SessionLocale }) =>
+    requestJson<TutorTurnResponse>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/turn`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+      25000
+    ),
+  synthesizeSpeech: (sessionId: string, payload: { text: string; language_code: SessionLocale }) =>
+    requestJson<SpeechResponse>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/speech`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+      25000
+    ),
+  transcribeVoice: async (
+    sessionId: string,
+    audioBlob: Blob,
+    options: { mode?: "codemix" | "transcribe"; languageCode?: string; durationSeconds?: number } = {}
+  ): Promise<TranscribeResponse> => {
+    const formData = new FormData();
+    formData.append("file", audioBlob, "recording.webm");
+    formData.append("mode", options.mode ?? "codemix");
+    if (options.languageCode) {
+      formData.append("language_code", options.languageCode);
+    }
+    if (typeof options.durationSeconds === "number") {
+      formData.append("duration_seconds", options.durationSeconds.toFixed(2));
+    }
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 25000);
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/api/v1/sessions/${encodeURIComponent(sessionId)}/voice/transcribe`,
+        {
+          method: "POST",
+          body: formData,
+          signal: controller.signal,
+        }
+      );
+      if (!response.ok) {
+        let detail = `Transcription returned HTTP ${response.status}.`;
+        try {
+          const body = (await response.json()) as { detail?: unknown };
+          if (typeof body.detail === "string" && body.detail.trim()) {
+            detail = body.detail;
+          }
+        } catch {
+          // Keep status fallback.
+        }
+        throw new ApiError("http", detail, response.status);
+      }
+      return (await response.json()) as TranscribeResponse;
+    } catch (err) {
+      if (err instanceof ApiError) throw err;
+      throw new ApiError("offline", `Failed to reach transcription endpoint at ${API_BASE_URL}.`);
+    } finally {
+      window.clearTimeout(timeoutId);
+    }
+  },
 };

@@ -2,6 +2,27 @@ export type SessionMode = "physical" | "simulation";
 export type SessionLocale = "en-IN" | "te-IN";
 export type SessionStatus = "created" | "active" | "completed";
 
+export type DiagnosticState =
+  | "output_off"
+  | "calibrating"
+  | "healthy"
+  | "low_current"
+  | "over_limit"
+  | "stale"
+  | "unknown";
+
+export type DiagnosticSeverity = "inactive" | "info" | "pass" | "warning" | "critical" | "unknown";
+export type CertaintyLevel = "confirmed" | "likely" | "unknown";
+
+export type AllowedTestCode =
+  | "SET_LED_ON"
+  | "SET_LED_OFF"
+  | "CHECK_LED_POLARITY"
+  | "CHECK_JUMPER"
+  | "REPEAT_CURRENT_SAMPLE";
+
+export type TestRunStatus = "pending" | "approved" | "cancelled" | "blocked";
+
 export interface HealthResponse {
   status: "ok";
   service: string;
@@ -30,6 +51,25 @@ export interface ExperimentSummary {
   definition: ExperimentDefinition;
 }
 
+export interface CalibrationRecord {
+  healthy_current_ma: number;
+  band_low_ma: number;
+  band_high_ma: number;
+  no_current_threshold_ma: number;
+  over_limit_ma: number;
+  tolerance_pct: number;
+  shunt_ohms: number;
+  sample_count: number;
+  calibrated_at: string;
+}
+
+export interface SafetyLatch {
+  over_limit_active: boolean;
+  reason: string;
+  triggered_at: string;
+  acknowledged_at: string | null;
+}
+
 export interface SessionCreateRequest {
   experiment_id: string;
   mode: SessionMode;
@@ -44,7 +84,159 @@ export interface SessionResponse {
   mode: SessionMode;
   locale: SessionLocale;
   status: SessionStatus;
-  calibration: Record<string, unknown> | null;
+  calibration: CalibrationRecord | null;
+  safety_latch: SafetyLatch | null;
+  on_sample_count?: number;
+  calibration_required_samples?: number;
   started_at: string;
   ended_at: string | null;
+}
+
+export interface TelemetryV1 {
+  schema_version: "1.0";
+  type: "telemetry";
+  source: SessionMode;
+  device_id: string;
+  firmware_version: string;
+  board_profile: string;
+  sequence: number;
+  timestamp_ms: number;
+  gpio: {
+    led_output: boolean;
+    button_pressed: boolean;
+  };
+  analog: {
+    led_sense_raw: number;
+    led_sense_mv: number;
+    pot_raw: number;
+  };
+  derived: {
+    led_current_ma: number;
+  };
+}
+
+export interface AckV1 {
+  type: "ack";
+  id: string;
+  ok: boolean;
+  message: string;
+}
+
+export interface DiagnosticResult {
+  state: DiagnosticState;
+  rule_code: string;
+  severity: DiagnosticSeverity;
+  certainty: CertaintyLevel;
+  message: string;
+  uncertainty_note: string;
+  evidence: Record<string, unknown>;
+  recommended_safety_action: "SET_LED_OFF" | null;
+  requires_inspection: boolean;
+  evaluated_at: string;
+}
+
+export interface TelemetryIngestResponse {
+  accepted: boolean;
+  duplicate_or_out_of_order: boolean;
+  reason: string | null;
+  sequence: number;
+  source: SessionMode;
+  device_id: string;
+  observed_at: string;
+  computed_current_ma: number;
+  client_current_ma: number;
+  current_discrepancy_ma: number;
+  on_sample_count: number;
+  calibration_required_samples: number;
+  diagnosis: DiagnosticResult;
+  safety_action: "SET_LED_OFF" | null;
+}
+
+export interface HardwareCommand {
+  type: "command";
+  id: string;
+  action: "ping" | "set_led";
+  value?: boolean;
+}
+
+export interface TestRunResponse {
+  id: string;
+  session_id: string;
+  test_code: AllowedTestCode;
+  reason: string;
+  requested_by: string;
+  status: TestRunStatus;
+  command: HardwareCommand | null;
+  created_at: string;
+  approved_at: string | null;
+}
+
+export interface SessionReportResponse {
+  session: SessionResponse;
+  sample_count: number;
+  latest_telemetry: TelemetryV1 | null;
+  latest_diagnosis: DiagnosticResult | null;
+  calibration: CalibrationRecord | null;
+  diagnostic_history: Array<{
+    state: string;
+    rule_code: string;
+    severity: string;
+    evidence: Record<string, unknown>;
+    certainty: string;
+    message: string;
+    created_at: string;
+  }>;
+  test_runs: TestRunResponse[];
+  data_source_label: "PHYSICAL DEVICE" | "SIMULATION";
+}
+
+export type TutorProposalCode =
+  | "CHECK_LED_POLARITY"
+  | "CHECK_JUMPER"
+  | "REPEAT_CURRENT_SAMPLE";
+
+export interface TranscribeResponse {
+  request_id: string | null;
+  transcript: string;
+  language_code: string | null;
+  language_probability: number | null;
+  mode: "codemix" | "transcribe";
+  model: string;
+  latency_ms: number;
+}
+
+export interface TutorTurnResponse {
+  response_text: string;
+  evidence_summary: Record<string, unknown>;
+  certainty: CertaintyLevel;
+  next_step: string;
+  test_code: TutorProposalCode | null;
+  pending_test: TestRunResponse | null;
+  learning_point: string;
+  request_id: string | null;
+  model: string;
+  latency_ms: number;
+  tool_calls_executed: string[];
+  fallback_used: boolean;
+  fallback_reason: string | null;
+}
+
+export interface SpeechResponse {
+  request_id: string | null;
+  audio_base64: string;
+  mime_type: "audio/wav";
+  model: string;
+  speaker: string;
+  language_code: SessionLocale;
+  latency_ms: number;
+}
+
+export interface ChatTurnRecord {
+  id: number;
+  session_id: string;
+  role: "user" | "assistant";
+  text: string;
+  language_code: string;
+  sarvam_request_id: string | null;
+  created_at: string;
 }
