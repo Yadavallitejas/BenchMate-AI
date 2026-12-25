@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchmate.local/schemas/telemetry-v1.json",
+  "title": "BenchMate Telemetry V1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "type",
+    "source",
+    "device_id",
+    "firmware_version",
+    "board_profile",
+    "sequence",
+    "timestamp_ms",
+    "gpio",
+    "analog",
+    "derived"
+  ],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "type": {"const": "telemetry"},
+    "source": {"enum": ["physical", "simulation"]},
+    "device_id": {"type": "string", "minLength": 1, "maxLength": 80},
+    "firmware_version": {"type": "string", "minLength": 1, "maxLength": 40},
+    "board_profile": {"type": "string", "minLength": 1, "maxLength": 80},
+    "sequence": {"type": "integer", "minimum": 0},
+    "timestamp_ms": {"type": "integer", "minimum": 0},
+    "gpio": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["led_output", "button_pressed"],
+      "properties": {
+        "led_output": {"type": "boolean"},
+        "button_pressed": {"type": "boolean"}
+      }
+    },
+    "analog": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["led_sense_raw", "led_sense_mv", "pot_raw"],
+      "properties": {
+        "led_sense_raw": {"type": "integer", "minimum": 0, "maximum": 4095},
+        "led_sense_mv": {"type": "number", "minimum": 0, "maximum": 3300},
+        "pot_raw": {"type": "integer", "minimum": 0, "maximum": 4095}
+      }
+    },
+    "derived": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["led_current_ma"],
+      "properties": {
+        "led_current_ma": {"type": "number", "minimum": 0, "maximum": 100}
+      }
+    }
+  }
+}

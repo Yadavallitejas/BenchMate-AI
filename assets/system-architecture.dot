@@ -1,0 +1,25 @@
+digraph G {
+  graph [rankdir=LR, bgcolor="white", pad="0.30", nodesep="0.50", ranksep="0.70", fontname="Arial", label="BENCHMATE AI — SYSTEM ARCHITECTURE", labelloc=t, fontsize=22, fontcolor="#172033", splines=ortho];
+  node [shape=box, style="rounded,filled", color="#CBD5E1", penwidth=1.2, fillcolor="#F8FAFC", fontname="Arial", fontsize=11, fontcolor="#172033", margin="0.18,0.13"];
+  edge [color="#64748B", penwidth=1.5, arrowsize=0.8];
+
+  esp [label="REAL ESP32\nGPIO · ADC · Button · Pot\nFirmware JSONL telemetry", fillcolor="#ECFDF5", color="#34D399", penwidth=1.8];
+  serial [label="BROWSER WEB SERIAL\nUSB · 115200 baud\nJSONL parser", fillcolor="#EFF6FF", color="#60A5FA"];
+  sim [label="VIRTUAL DEVICE ADAPTER\nControlled fault scenarios\nSame TelemetryV1 schema", fillcolor="#F0FDF4", color="#86EFAC"];
+  ui [label="REACT + TYPESCRIPT\nLab workspace · Voice · Reports\nPHYSICAL / SIMULATION badge", fillcolor="#EFF6FF", color="#60A5FA", penwidth=1.8];
+  api [label="FASTAPI BACKEND\nSession API · Validation\nSarvam proxy · WebSocket", fillcolor="#F8FAFC", color="#94A3B8", penwidth=1.8];
+  diag [label="DIAGNOSTIC ENGINE\nCalibration · Deterministic rules\nEvidence · Pending tests", fillcolor="#FFFBEB", color="#F59E0B", penwidth=1.8];
+  db [shape=cylinder, label="SQLITE\nSessions · Samples · Reports", fillcolor="#F5F3FF", color="#A78BFA"];
+  sarvam [label="SARVAM AI APIs\nSaaras v4: speech → text\nSarvam 105B: tutor + reasoning\nBulbul v4 Flash: text → speech", fillcolor="#F5F3FF", color="#A78BFA", penwidth=1.8];
+
+  esp -> serial [dir=both];
+  serial -> ui;
+  sim -> ui;
+  ui -> api [dir=both];
+  api -> diag [dir=both];
+  diag -> db [dir=both];
+  api -> sarvam [dir=both, minlen=2];
+  ui -> serial [style=dashed, constraint=false];
+
+  {rank=same; esp; sim}
+}

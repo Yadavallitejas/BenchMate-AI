@@ -1,0 +1,23 @@
+digraph H {
+  graph [rankdir=LR, bgcolor="white", pad="0.25", nodesep="0.42", ranksep="0.55", fontname="Arial", label="BENCHMATE AI — CLASSIC ESP32-WROOM-32 DEFAULT WIRING", labelloc=t, fontsize=20, fontcolor="#172033"];
+  node [shape=box, style="rounded,filled", color="#CBD5E1", penwidth=1.2, fillcolor="#F8FAFC", fontname="Arial", fontsize=11, fontcolor="#172033", margin="0.16,0.10"];
+  edge [color="#475569", penwidth=1.4, arrowsize=0.75, fontname="Arial", fontsize=10, fontcolor="#475569"];
+
+  esp [label="ESP32 DevKit\nGPIO18 OUT\nGPIO34 ADC\nGPIO27 button\nGPIO35 ADC\n3V3 · GND", fillcolor="#EFF6FF", color="#60A5FA", penwidth=1.8];
+  rlim [label="470 Ω\ncurrent limit", fillcolor="#FFFBEB", color="#F59E0B"];
+  led [label="LED\nanode → cathode", fillcolor="#FEF2F2", color="#F87171"];
+  sense [label="SENSE NODE\nGPIO34 ADC tap", fillcolor="#F5F3FF", color="#A78BFA"];
+  shunt [label="100 Ω\nshunt resistor", fillcolor="#FFFBEB", color="#F59E0B"];
+  gnd [label="ESP32 GND\ncommon ground", fillcolor="#F1F5F9", color="#94A3B8"];
+  btn [label="Momentary button\nGPIO27 ↔ GND\nINPUT_PULLUP", fillcolor="#F0FDF4", color="#86EFAC"];
+  pot [label="10 kΩ potentiometer\nends: 3V3 / GND\nwiper: GPIO35", fillcolor="#F0FDF4", color="#86EFAC"];
+
+  esp -> rlim [label="GPIO18"];
+  rlim -> led;
+  led -> sense;
+  sense -> shunt;
+  shunt -> gnd;
+  sense -> esp [label="ADC read GPIO34", style=dashed, color="#7C3AED", constraint=false];
+  esp -> btn [label="GPIO27 + GND"];
+  esp -> pot [label="3V3 / GPIO35 / GND"];
+}
