@@ -30,10 +30,15 @@ from app.schemas import (
     SessionCreateRequest,
     SessionReportResponse,
     SessionResponse,
+    SimulatorResetRequest,
+    SimulatorScenarioInfo,
+    SimulatorStepRequest,
+    SimulatorStepResponse,
     TelemetryIngestResponse,
     TelemetryV1,
     TestRunResponse,
 )
+from app.simulator import SIMULATOR_DEVICE_ID, build_simulated_frame, list_scenarios
 
 
 class ResourceNotFoundError(Exception):
@@ -115,10 +120,25 @@ class LabService:
         session = self.get_session(session_id)
         now = observed_at or datetime.now(timezone.utc)
 
+        if session.status == "completed":
+            raise SessionConflictError(
+                "Session has ended. Start a new session before sending telemetry."
+            )
+
         # Enforce active-session source lock.
         if frame.source != session.mode:
             raise SessionConflictError(
                 f"Source mismatch: session expects '{session.mode}' telemetry, received '{frame.source}'."
+            )
+
+        # Prevent simulator device ID from ever entering a physical session and vice versa.
+        if session.mode == "physical" and frame.device_id == SIMULATOR_DEVICE_ID:
+            raise SessionConflictError(
+                "Simulator device ID cannot be ingested into a physical session."
+            )
+        if session.mode == "simulation" and not frame.device_id.startswith("sim-"):
+            raise SessionConflictError(
+                "Physical device IDs cannot be reused inside a simulation session."
             )
 
         # Enforce device binding per session.
@@ -374,3 +394,56 @@ class LabService:
             ChatTurnRecord.model_validate(row)
             for row in self._repository.list_chat_turns(session_id, limit=limit)
         ]
+
+    def end_session(self, session_id: UUID) -> SessionResponse:
+        session = self.get_session(session_id)
+        if session.status != "completed":
+            self._repository.end_session(session_id, datetime.now(timezone.utc))
+        return self.get_session(session_id)
+
+    def list_simulator_scenarios(self) -> list[SimulatorScenarioInfo]:
+        return [SimulatorScenarioInfo.model_validate(s) for s in list_scenarios()]
+
+    def reset_simulator(self, session_id: UUID, payload: SimulatorResetRequest) -> SessionResponse:
+        session = self.get_session(session_id)
+        if session.mode != "simulation":
+            raise SessionConflictError("Simulator reset is only allowed on simulation sessions.")
+        if session.status == "completed":
+            raise SessionConflictError("Cannot reset a completed session. Start a new simulation session.")
+        if payload.clear_calibration:
+            self._repository.save_calibration(session_id, None)
+        return self.get_session(session_id)
+
+    def step_simulator(self, session_id: UUID, payload: SimulatorStepRequest) -> SimulatorStepResponse:
+        session = self.get_session(session_id)
+        if session.mode != "simulation":
+            raise SessionConflictError(
+                "Simulator frames cannot be emitted into a physical session. End the session first."
+            )
+        if session.status == "completed":
+            raise SessionConflictError(
+                "Session has ended. Start a new simulation session to run scenarios."
+            )
+
+        last_seq = self._repository.get_last_sequence(session_id)
+        next_seq = 1 if last_seq is None else last_seq + 1
+        last_frame: TelemetryV1 | None = None
+        last_ingest: TelemetryIngestResponse | None = None
+
+        for step in range(payload.count):
+            frame = build_simulated_frame(
+                scenario_id=payload.scenario_id,
+                sequence=next_seq + step,
+                step_index=step,
+                led_output=payload.led_output,
+            )
+            last_frame = frame
+            last_ingest = self.ingest_telemetry(session_id, frame)
+
+        assert last_frame is not None and last_ingest is not None
+        return SimulatorStepResponse(
+            scenario_id=payload.scenario_id,
+            emitted_count=payload.count,
+            last_frame=last_frame,
+            last_ingest=last_ingest,
+        )

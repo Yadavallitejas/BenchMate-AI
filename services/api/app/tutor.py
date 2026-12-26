@@ -378,12 +378,36 @@ class TutorService:
                         tool_choice="none",
                     )
 
-            raw_content = final_result.message.get("content") or ""
+            raw_content = str(final_result.message.get("content") or "").strip()
+            if not raw_content:
+                fallback = _deterministic_fallback_response(
+                    packet=packet,
+                    diagnosis=diagnosis,
+                    language_code=language_code,
+                    reason=(
+                        f"Model returned an empty reply (finish_reason={final_result.finish_reason or 'unknown'}). "
+                        "Showing deterministic evidence-based guidance instead."
+                    ),
+                    pending_test=pending_test,
+                    latency_ms=int((time.monotonic() - start) * 1000),
+                    request_id=final_result.request_id,
+                )
+                self._lab_service.add_chat_turn(
+                    session_id=session_id,
+                    role="assistant",
+                    text=fallback.response_text,
+                    language_code=language_code,
+                    sarvam_request_id=final_result.request_id,
+                )
+                return fallback
+
             response_text, certainty, next_step, test_code, learning_point = _parse_structured_reply(
-                str(raw_content),
+                raw_content,
                 fallback_diagnosis=diagnosis,
                 default_test_code=proposed_code,
             )
+            if not response_text.strip():
+                response_text = raw_content
 
             self._lab_service.add_chat_turn(
                 session_id=session_id,

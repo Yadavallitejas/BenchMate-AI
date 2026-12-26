@@ -52,7 +52,7 @@ class HealthResponse(BaseModel):
     version: str
     database: Literal["ok", "error"]
     sarvam_key_configured: bool
-    phase: str = "phase-4-sarvam-integration"
+    phase: str = "phase-6-virtual-simulator"
 
 
 class ExperimentDefinition(BaseModel):
@@ -360,3 +360,38 @@ class ChatTurnRecord(BaseModel):
     language_code: str
     sarvam_request_id: str | None
     created_at: datetime
+
+
+SimulatorScenarioId = Literal[
+    "healthy_led_path",
+    "open_led_path",
+    "restored_led_path",
+]
+
+
+class SimulatorScenarioInfo(BaseModel):
+    id: SimulatorScenarioId
+    label: str
+    description: str
+
+
+class SimulatorStepRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scenario_id: SimulatorScenarioId
+    led_output: bool = True
+    count: int = Field(default=1, ge=1, le=25)
+
+
+class SimulatorResetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scenario_id: SimulatorScenarioId = "healthy_led_path"
+    clear_calibration: bool = False
+
+
+class SimulatorStepResponse(BaseModel):
+    scenario_id: SimulatorScenarioId
+    emitted_count: int
+    last_frame: TelemetryV1
+    last_ingest: TelemetryIngestResponse

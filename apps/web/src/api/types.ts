@@ -240,3 +240,21 @@ export interface ChatTurnRecord {
   sarvam_request_id: string | null;
   created_at: string;
 }
+
+export type SimulatorScenarioId =
+  | "healthy_led_path"
+  | "open_led_path"
+  | "restored_led_path";
+
+export interface SimulatorScenarioInfo {
+  id: SimulatorScenarioId;
+  label: string;
+  description: string;
+}
+
+export interface SimulatorStepResponse {
+  scenario_id: SimulatorScenarioId;
+  emitted_count: number;
+  last_frame: TelemetryV1;
+  last_ingest: TelemetryIngestResponse;
+}

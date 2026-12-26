@@ -8,13 +8,24 @@ import type {
   ExperimentSummary,
   HealthResponse,
   SessionLocale,
+  SessionMode,
   SessionReportResponse,
   SessionResponse,
+  SimulatorScenarioId,
+  SimulatorScenarioInfo,
   TelemetryIngestResponse,
   TelemetryV1,
   TestRunResponse,
 } from "./api/types";
+import { ChallengeView } from "./components/ChallengeView";
+import { CircuitSchematic } from "./components/CircuitSchematic";
+import { CurrentChart, type CurrentSamplePoint } from "./components/CurrentChart";
+import { DiagnosisCard } from "./components/DiagnosisCard";
+import { GuidedStepper } from "./components/GuidedStepper";
+import { InteractiveBreadboard } from "./components/InteractiveBreadboard";
 import { ModeBadge } from "./components/ModeBadge";
+import { ReportView } from "./components/ReportView";
+import { SimulatorPanel } from "./components/SimulatorPanel";
 import { TutorPanel } from "./components/TutorPanel";
 import { SequenceTracker, type ParsedSerialMessage } from "./serial/parser";
 import {
@@ -23,32 +34,33 @@ import {
   isWebSerialSupported,
   type SerialConnectionState,
 } from "./serial/webSerial";
+import {
+  createHealthyStarterState,
+  type BreadboardState,
+} from "./simulation/breadboardCircuit";
 
-type LabView = "home" | "device" | "workspace" | "report";
+type LabView = "home" | "device" | "workspace" | "challenge" | "report";
 type BackendState = "loading" | "online" | "offline" | "error";
 
 const VIEW_LABELS: Array<{ id: LabView; label: string }> = [
-  { id: "home", label: "Lab Home" },
-  { id: "device", label: "Device Connection" },
-  { id: "workspace", label: "Experiment Workspace" },
+  { id: "home", label: "Home" },
+  { id: "device", label: "Connect Device" },
+  { id: "workspace", label: "Lab Workbench" },
+  { id: "challenge", label: "Challenge" },
   { id: "report", label: "Report" },
 ];
+
+const MAX_CHART_POINTS = 48;
 
 const LAST_SESSION_KEY = "benchmate_last_session_id";
 const STALE_THRESHOLD_MS = 2000;
 
 function readViewFromHash(): LabView {
   const hash = window.location.hash.replace(/^#\/?/, "");
-  if (hash === "device" || hash === "workspace" || hash === "report") {
+  if (hash === "device" || hash === "workspace" || hash === "challenge" || hash === "report") {
     return hash;
   }
   return "home";
-}
-
-function formatTimestamp(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleString();
 }
 
 function formatCurrent(value: number | null | undefined): string {
@@ -89,18 +101,31 @@ export function App() {
     backendRejected: 0,
   });
 
-  // Phase 3 calibration, diagnostics, safety & pending tests
+  // Calibration, diagnostics, safety, pending tests & report
   const [calibration, setCalibration] = useState<CalibrationRecord | null>(null);
   const [diagnosis, setDiagnosis] = useState<DiagnosticResult | null>(null);
   const [testRuns, setTestRuns] = useState<TestRunResponse[]>([]);
   const [calBusy, setCalBusy] = useState(false);
   const [tolerancePct, setTolerancePct] = useState<number>(0.35);
   const [testBusy, setTestBusy] = useState(false);
+  const [verifyBusy, setVerifyBusy] = useState(false);
   const [inspectOutputOff, setInspectOutputOff] = useState(false);
   const [inspectResistor, setInspectResistor] = useState(false);
   const [safetyBusy, setSafetyBusy] = useState(false);
   const [report, setReport] = useState<SessionReportResponse | null>(null);
   const [reportBusy, setReportBusy] = useState(false);
+
+  // Phase 6 virtual simulator state (strictly isolated from physical sessions)
+  const [simScenarios, setSimScenarios] = useState<SimulatorScenarioInfo[]>([]);
+  const [simScenarioId, setSimScenarioId] = useState<SimulatorScenarioId>("healthy_led_path");
+  const [simLedOn, setSimLedOn] = useState(false);
+  const [simBusy, setSimBusy] = useState(false);
+
+  // Interactive 3D breadboard state & real plotted current samples
+  const [breadboardState, setBreadboardState] = useState<BreadboardState>(() =>
+    createHealthyStarterState()
+  );
+  const [chartSamples, setChartSamples] = useState<CurrentSamplePoint[]>([]);
 
   const serialClientRef = useRef<WebSerialClient | null>(null);
   const seqTrackerRef = useRef<SequenceTracker>(new SequenceTracker());
@@ -122,28 +147,29 @@ export function App() {
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
 
-  // Poll clock every 500ms to mark telemetry stale strictly after 2000ms without advancing frames.
+  // Poll clock every 500ms so stale state triggers strictly after 2000ms without advancing telemetry.
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 500);
     return () => window.clearInterval(id);
   }, []);
 
-  const isTelemetryStale =
-    lastValidAtMs === null || nowMs - lastValidAtMs > STALE_THRESHOLD_MS;
+  const isTelemetryStale = lastValidAtMs === null || nowMs - lastValidAtMs > STALE_THRESHOLD_MS;
 
   const refreshSessionArtifacts = useCallback(async (sessionId: string) => {
     try {
-      const [sessionData, diagData, runs] = await Promise.all([
+      const [sessionData, diagData, runs, rep] = await Promise.all([
         benchmateApi.getSession(sessionId),
         benchmateApi.getDiagnosis(sessionId),
         benchmateApi.listTestRuns(sessionId),
+        benchmateApi.getReport(sessionId),
       ]);
       setActiveSession(sessionData);
       setCalibration(sessionData.calibration);
       setDiagnosis(diagData);
       setTestRuns(runs);
+      setReport(rep);
     } catch {
-      // Keep existing UI state visible if background refresh fails.
+      // Preserve last rendered state if background refresh fails.
     }
   }, []);
 
@@ -151,12 +177,14 @@ export function App() {
     setBackendState("loading");
     setBackendError(null);
     try {
-      const [healthData, experimentList] = await Promise.all([
+      const [healthData, experimentList, scenarioList] = await Promise.all([
         benchmateApi.getHealth(),
         benchmateApi.listExperiments(),
+        benchmateApi.listSimulatorScenarios(),
       ]);
       setHealth(healthData);
       setExperiments(experimentList);
+      setSimScenarios(scenarioList);
       setBackendState("online");
 
       const savedId = window.sessionStorage.getItem(LAST_SESSION_KEY);
@@ -202,7 +230,11 @@ export function App() {
         const msg = JSON.parse(String(event.data)) as { event?: string; data?: unknown };
         if (msg.event === "calibration" && msg.data) {
           setCalibration(msg.data as CalibrationRecord);
-        } else if (msg.event === "pending_test" || msg.event === "test_approved" || msg.event === "test_cancelled") {
+        } else if (
+          msg.event === "pending_test" ||
+          msg.event === "test_approved" ||
+          msg.event === "test_cancelled"
+        ) {
           void benchmateApi.listTestRuns(activeSession.id).then(setTestRuns).catch(() => undefined);
         } else if (msg.event === "safety_acknowledged" && msg.data) {
           setActiveSession(msg.data as SessionResponse);
@@ -237,7 +269,6 @@ export function App() {
       return;
     }
 
-    // Validated type=telemetry frame.
     const frame = parsed.telemetry;
     const seqResult = seqTrackerRef.current.checkAndAdvance(frame.sequence);
     if (!seqResult.advancing) {
@@ -261,6 +292,16 @@ export function App() {
         }
         setLatestIngest(res);
         setDiagnosis(res.diagnosis);
+        setChartSamples((prev) => [
+          ...prev.slice(-(MAX_CHART_POINTS - 1)),
+          {
+            sequence: frame.sequence,
+            currentMa: res.computed_current_ma,
+            senseMv: frame.analog.led_sense_mv,
+            ledOutput: frame.gpio.led_output,
+            timeLabel: new Date().toLocaleTimeString(),
+          },
+        ]);
 
         if (res.safety_action === "SET_LED_OFF" && safetySentForSeqRef.current !== frame.sequence) {
           safetySentForSeqRef.current = frame.sequence;
@@ -310,14 +351,23 @@ export function App() {
     };
   }, []);
 
-  const handleCreatePhysicalSession = useCallback(
-    async (experimentId: string) => {
+  const handleCreateSession = useCallback(
+    async (experimentId: string, mode: SessionMode) => {
+      if (activeSession && activeSession.status !== "completed" && activeSession.mode !== mode) {
+        setActionError(
+          `Cannot switch from '${activeSession.mode}' to '${mode}' while a session is active. End the current session first.`
+        );
+        return;
+      }
       setSessionBusy(true);
       setActionError(null);
       try {
+        if (mode === "simulation") {
+          await serialClientRef.current?.disconnect();
+        }
         const created = await benchmateApi.createSession({
           experiment_id: experimentId,
-          mode: "physical",
+          mode,
           locale,
         });
         seqTrackerRef.current.reset();
@@ -327,6 +377,11 @@ export function App() {
         setCalibration(null);
         setDiagnosis(null);
         setTestRuns([]);
+        setReport(null);
+        setChartSamples([]);
+        setBreadboardState(createHealthyStarterState());
+        setSimScenarioId("healthy_led_path");
+        setSimLedOn(false);
         setActiveSession(created);
         window.sessionStorage.setItem(LAST_SESSION_KEY, created.id);
         navigate("workspace");
@@ -336,7 +391,104 @@ export function App() {
         setSessionBusy(false);
       }
     },
-    [locale, navigate]
+    [activeSession, locale, navigate]
+  );
+
+  const handleEndSession = useCallback(async () => {
+    if (!activeSession) return;
+    setSessionBusy(true);
+    setActionError(null);
+    try {
+      await serialClientRef.current?.disconnect();
+      await benchmateApi.endSession(activeSession.id);
+      window.sessionStorage.removeItem(LAST_SESSION_KEY);
+      setActiveSession(null);
+      setLatestFrame(null);
+      setLatestIngest(null);
+      setLastValidAtMs(null);
+      setCalibration(null);
+      setDiagnosis(null);
+      setTestRuns([]);
+      setReport(null);
+      setChartSamples([]);
+      setSimLedOn(false);
+      navigate("home");
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Unable to end session.");
+    } finally {
+      setSessionBusy(false);
+    }
+  }, [activeSession, navigate]);
+
+  const handleRunSimulatorScenario = useCallback(
+    async (scenarioId: SimulatorScenarioId, count: number, ledOutput: boolean) => {
+      if (!activeSession || activeSession.mode !== "simulation") return;
+      setSimScenarioId(scenarioId);
+      setSimBusy(true);
+      setActionError(null);
+      try {
+        const res = await benchmateApi.stepSimulator(activeSession.id, {
+          scenario_id: scenarioId,
+          led_output: ledOutput,
+          count,
+        });
+        setSimLedOn(ledOutput);
+        setLatestFrame(res.last_frame);
+        setLatestIngest(res.last_ingest);
+        setDiagnosis(res.last_ingest.diagnosis);
+        setLastValidAtMs(Date.now());
+        setSerialStats((s) => ({ ...s, validFrames: s.validFrames + res.emitted_count }));
+        const timeLabel = new Date().toLocaleTimeString();
+        const startSeq = res.last_frame.sequence - res.emitted_count + 1;
+        const points: CurrentSamplePoint[] = Array.from({ length: res.emitted_count }, (_, idx) => ({
+          sequence: startSeq + idx,
+          currentMa: res.last_ingest.computed_current_ma,
+          senseMv: res.last_frame.analog.led_sense_mv,
+          ledOutput: res.last_frame.gpio.led_output,
+          timeLabel,
+        }));
+        setChartSamples((prev) => [...prev, ...points].slice(-MAX_CHART_POINTS));
+        await refreshSessionArtifacts(activeSession.id);
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : "Simulator step failed.");
+      } finally {
+        setSimBusy(false);
+      }
+    },
+    [activeSession, refreshSessionArtifacts]
+  );
+
+  const handleEmitSimulated = useCallback(
+    async (count: number, ledOutput: boolean) => {
+      await handleRunSimulatorScenario(simScenarioId, count, ledOutput);
+    },
+    [handleRunSimulatorScenario, simScenarioId]
+  );
+
+  const handleResetSimulator = useCallback(
+    async (clearCalibration: boolean) => {
+      if (!activeSession || activeSession.mode !== "simulation") return;
+      setSimBusy(true);
+      setActionError(null);
+      try {
+        const updated = await benchmateApi.resetSimulator(activeSession.id, {
+          scenario_id: simScenarioId,
+          clear_calibration: clearCalibration,
+        });
+        setActiveSession(updated);
+        setCalibration(updated.calibration);
+        setSimLedOn(false);
+        if (clearCalibration) {
+          setChartSamples([]);
+        }
+        await refreshSessionArtifacts(activeSession.id);
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : "Simulator reset failed.");
+      } finally {
+        setSimBusy(false);
+      }
+    },
+    [activeSession, refreshSessionArtifacts, simScenarioId]
   );
 
   const handleLookupSession = useCallback(
@@ -410,7 +562,13 @@ export function App() {
       try {
         const approved = await benchmateApi.approveTest(activeSession.id, testRun.id);
         if (approved.command) {
-          if (serialState !== "connected") {
+          if (activeSession.mode === "simulation") {
+            if (approved.command.action === "set_led") {
+              await handleEmitSimulated(3, Boolean(approved.command.value));
+            } else {
+              await handleEmitSimulated(1, simLedOn);
+            }
+          } else if (serialState !== "connected") {
             setActionError(
               "Test approved in log, but ESP32 serial is not connected so no command was transmitted."
             );
@@ -426,7 +584,7 @@ export function App() {
         setTestBusy(false);
       }
     },
-    [activeSession, serialState]
+    [activeSession, handleEmitSimulated, serialState, simLedOn]
   );
 
   const handleCancelTest = useCallback(
@@ -466,6 +624,17 @@ export function App() {
     }
   }, [activeSession, inspectOutputOff, inspectResistor]);
 
+  const handleVerifyChallenge = useCallback(async () => {
+    if (!activeSession) return;
+    setVerifyBusy(true);
+    setActionError(null);
+    try {
+      await refreshSessionArtifacts(activeSession.id);
+    } finally {
+      setVerifyBusy(false);
+    }
+  }, [activeSession, refreshSessionArtifacts]);
+
   const loadReport = useCallback(async () => {
     if (!activeSession) return;
     setReportBusy(true);
@@ -480,7 +649,7 @@ export function App() {
   }, [activeSession]);
 
   useEffect(() => {
-    if (view === "report" && activeSession && backendState === "online") {
+    if ((view === "report" || view === "workspace") && activeSession && backendState === "online") {
       void loadReport();
     }
   }, [view, activeSession, backendState, loadReport]);
@@ -501,6 +670,10 @@ export function App() {
 
   return (
     <div className="app-shell">
+      <a href="#main-content" className="skip-link">
+        Skip to lab content
+      </a>
+
       <header className="topbar">
         <div className="brand-group">
           <span className="brand-mark" aria-hidden="true">
@@ -514,8 +687,20 @@ export function App() {
 
         <div className="status-cluster">
           <ModeBadge mode={activeSession?.mode ?? null} />
+          {activeSession && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm no-print"
+              disabled={sessionBusy}
+              onClick={() => void handleEndSession()}
+            >
+              End Session
+            </button>
+          )}
           <span className={`serial-pill serial-${effectiveSerialLabel}`}>
-            USB: {effectiveSerialLabel.toUpperCase()}
+            {activeSession?.mode === "simulation"
+              ? "SIM: VIRTUAL"
+              : `USB: ${effectiveSerialLabel.toUpperCase()}`}
           </span>
           <span
             className={`backend-pill backend-${backendState}`}
@@ -529,7 +714,15 @@ export function App() {
         </div>
       </header>
 
-      <nav className="nav-tabs" aria-label="Primary lab navigation">
+      {activeSession?.mode === "simulation" && (
+        <div className="sim-global-banner" role="status">
+          <strong>SIMULATION MODE:</strong> Virtual deterministic readings only (
+          <code>sim-benchmate-virtual-01</code>). No physical ESP32 is connected. End this session
+          to switch to a real board.
+        </div>
+      )}
+
+      <nav className="nav-tabs no-print" aria-label="Primary lab navigation">
         {VIEW_LABELS.map((item) => (
           <button
             key={item.id}
@@ -543,7 +736,7 @@ export function App() {
         ))}
       </nav>
 
-      <main className="main-content">
+      <main id="main-content" className="main-content">
         {backendState === "offline" && (
           <section className="alert-panel alert-error" role="alert">
             <div>
@@ -552,6 +745,18 @@ export function App() {
             </div>
             <button type="button" className="btn btn-secondary" onClick={() => void loadBackend()}>
               Retry Connection
+            </button>
+          </section>
+        )}
+
+        {backendState === "error" && (
+          <section className="alert-panel alert-error" role="alert">
+            <div>
+              <h2>Backend Error</h2>
+              <p>{backendError}</p>
+            </div>
+            <button type="button" className="btn btn-secondary" onClick={() => void loadBackend()}>
+              Retry
             </button>
           </section>
         )}
@@ -606,21 +811,33 @@ export function App() {
           <div className="stack">
             <section className="panel intro-panel">
               <div>
+                <div className="eyebrow">TRACK: LEARN A NEW SKILL</div>
                 <h1>Physical ESP32 Electronics Laboratory</h1>
                 <p>
-                  Connect your ESP32-WROOM-32 over USB serial, calibrate a healthy LED current
-                  baseline from 20+ stable samples, observe deterministic diagnostics, and approve
-                  every test command explicitly.
+                  Connect your ESP32-WROOM-32 (or start the 1-click Virtual Simulator to try it
+                  without hardware), follow the 5 guided steps, ask questions in Telugu or English,
+                  and verify your repair.
                 </p>
+                <ol className="safety-list small muted">
+                  <li>Pick <strong>Open Virtual Simulator</strong> (no hardware needed) or <strong>Start Physical Lab</strong> (with ESP32).</li>
+                  <li>Follow the 5-step guide at the top of the Workspace — it highlights what to click next.</li>
+                  <li>Ask the Tutor in Telugu/English and open the <strong>Report</strong> tab for your proof.</li>
+                </ol>
               </div>
               <div className="meta-box">
                 <div>
-                  <span className="meta-label">Phase</span>
-                  <span className="meta-value">{health?.phase ?? "phase-2-3"}</span>
+                  <span className="meta-label">Backend Database</span>
+                  <span className="meta-value">{health?.database ?? "unknown"}</span>
                 </div>
                 <div>
-                  <span className="meta-label">Mode Policy</span>
-                  <span className="meta-value">Physical-only (simulator hidden)</span>
+                  <span className="meta-label">Sarvam API (Backend)</span>
+                  <span className="meta-value">
+                    {health ? (health.sarvam_key_configured ? "Configured" : "Not configured") : "—"}
+                  </span>
+                </div>
+                <div>
+                  <span className="meta-label">Simulator Adapter</span>
+                  <span className="meta-value">3 deterministic scenarios</span>
                 </div>
               </div>
             </section>
@@ -645,6 +862,10 @@ export function App() {
                 <div className="state-box">Loading experiments from {API_BASE_URL}…</div>
               )}
 
+              {backendState === "online" && experiments.length === 0 && (
+                <div className="state-box">No experiments found in the backend database.</div>
+              )}
+
               {backendState === "online" &&
                 experiments.map((experiment) => (
                   <article key={experiment.id} className="experiment-card">
@@ -660,16 +881,16 @@ export function App() {
                           <dd>{experiment.definition.default_board_profile}</dd>
                         </div>
                         <div>
-                          <dt>Limiter</dt>
-                          <dd>{experiment.definition.series_limiter_ohms} Ω (mandatory)</dd>
+                          <dt>Series Limiter</dt>
+                          <dd className="tabular">{experiment.definition.series_limiter_ohms} Ω</dd>
                         </div>
                         <div>
-                          <dt>Shunt</dt>
-                          <dd>{experiment.definition.shunt_ohms} Ω</dd>
+                          <dt>Low-Side Shunt</dt>
+                          <dd className="tabular">{experiment.definition.shunt_ohms} Ω</dd>
                         </div>
                         <div>
-                          <dt>Baud</dt>
-                          <dd>{experiment.definition.serial_baud}</dd>
+                          <dt>Serial Baud</dt>
+                          <dd className="tabular">{experiment.definition.serial_baud}</dd>
                         </div>
                       </dl>
                     </div>
@@ -677,11 +898,31 @@ export function App() {
                       <button
                         type="button"
                         className="btn btn-primary"
-                        disabled={sessionBusy}
-                        onClick={() => void handleCreatePhysicalSession(experiment.id)}
+                        disabled={
+                          sessionBusy ||
+                          (activeSession !== null && activeSession.mode === "simulation")
+                        }
+                        onClick={() => void handleCreateSession(experiment.id, "physical")}
                       >
                         {sessionBusy ? "Creating…" : "Start Physical Lab"}
                       </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={
+                          sessionBusy ||
+                          (activeSession !== null && activeSession.mode === "physical")
+                        }
+                        onClick={() => void handleCreateSession(experiment.id, "simulation")}
+                      >
+                        Open Virtual Simulator
+                      </button>
+                      {activeSession && (
+                        <span className="muted small">
+                          Active <code>{activeSession.mode}</code> session locked. End it above
+                          before switching modes.
+                        </span>
+                      )}
                     </div>
                   </article>
                 ))}
@@ -710,11 +951,12 @@ export function App() {
                   </button>
                 </form>
               </div>
+
               <div className="panel">
                 <h2>Hardware Safety Baseline</h2>
                 <ul className="safety-list">
                   <li>3.3 V logic only — never connect 5 V to any ESP32 GPIO or ADC pin.</li>
-                  <li>Keep the 470 Ω series resistor installed at all times.</li>
+                  <li>Keep the mandatory 470 Ω current-limiting resistor installed in series.</li>
                   <li>Turn LED output OFF before changing breadboard wiring.</li>
                   <li>SARVAM_API_KEY stays backend-only; raw voice recordings are not persisted.</li>
                 </ul>
@@ -725,6 +967,35 @@ export function App() {
 
         {view === "device" && (
           <div className="stack">
+            {activeSession?.mode === "simulation" && (
+              <section className="alert-panel alert-warning" role="status">
+                <div>
+                  <h2>Virtual Simulator Active — No Physical ESP32 Connected</h2>
+                  <p>
+                    Physical USB serial connection is locked while a <code>simulation</code> session
+                    is open. End the current session to connect a real ESP32-WROOM-32.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => void handleEndSession()}
+                >
+                  End Simulation Session
+                </button>
+              </section>
+            )}
+
+            {serialState === "unsupported" && (
+              <section className="alert-panel alert-warning" role="alert">
+                <p>
+                  Web Serial API is unavailable in this browser. Open BenchMate in desktop{" "}
+                  <strong>Google Chrome</strong> or <strong>Microsoft Edge</strong> to connect an
+                  ESP32 over USB.
+                </p>
+              </section>
+            )}
+
             <section className="panel">
               <div className="panel-header">
                 <h2>ESP32 Web Serial Connection</h2>
@@ -733,6 +1004,9 @@ export function App() {
                     <button
                       type="button"
                       className="btn btn-primary"
+                      disabled={
+                        serialState === "unsupported" || activeSession?.mode === "simulation"
+                      }
                       onClick={() => void handleConnectSerial()}
                     >
                       Connect ESP32 ({ESP32_BAUD_RATE})
@@ -759,7 +1033,7 @@ export function App() {
               </div>
 
               <p className="muted">
-                State: <code>{effectiveSerialLabel}</code>{" "}
+                Port state: <code>{effectiveSerialLabel}</code>{" "}
                 {serialDetail && <span>— {serialDetail}</span>}
               </p>
 
@@ -778,7 +1052,7 @@ export function App() {
                 </div>
                 <div>
                   <dt>Last Telemetry Age</dt>
-                  <dd>
+                  <dd className="tabular">
                     {ageMs === null
                       ? "— (no frames)"
                       : `${(ageMs / 1000).toFixed(1)} s ${isTelemetryStale ? "(STALE)" : ""}`}
@@ -786,7 +1060,7 @@ export function App() {
                 </div>
               </dl>
 
-              <div className="stats-row">
+              <div className="stats-row tabular">
                 <span>Valid frames: <strong>{serialStats.validFrames}</strong></span>
                 <span>ACKs (non-sensor): <strong>{serialStats.acks}</strong></span>
                 <span>Duplicates/OoO: <strong>{serialStats.duplicates}</strong></span>
@@ -797,7 +1071,11 @@ export function App() {
             </section>
 
             <section className="panel">
-              <h2>Firmware ACK Log (Separated from Telemetry)</h2>
+              <h2>Firmware Status Messages (ACKs)</h2>
+              <p className="muted small">
+                Short replies from the ESP32 confirming boot or a command (never counted as sensor
+                readings).
+              </p>
               {ackLog.length === 0 ? (
                 <div className="state-box">No ACK messages received yet.</div>
               ) : (
@@ -820,322 +1098,366 @@ export function App() {
               <section className="panel">
                 <h2>Experiment Workspace</h2>
                 <div className="state-box">
-                  <p>No active physical session selected yet.</p>
+                  <p>No active session selected yet.</p>
                   <button
                     type="button"
                     className="btn btn-primary"
                     onClick={() => navigate("home")}
                   >
-                    Start Physical Lab
+                    Go to Lab Home
                   </button>
                 </div>
               </section>
             ) : (
               <>
+                <GuidedStepper
+                  mode={activeSession.mode}
+                  hasLiveData={latestFrame !== null || (report?.sample_count ?? 0) > 0}
+                  onSampleCount={onSampleCount}
+                  calRequired={calRequired}
+                  calibration={calibration}
+                  diagnosis={diagnosis}
+                  sawLowCurrent={Boolean(
+                    report?.diagnostic_history.some((ev) => ev.rule_code === "LED_NO_CURRENT")
+                  )}
+                  onOpenReport={() => navigate("report")}
+                />
+
                 <section className="panel safety-banner-subtle">
                   <strong>Wiring safety rule:</strong> Always turn LED output OFF before adding,
-                  removing, or moving any jumper or LED on the breadboard. Keep the 470 Ω resistor
-                  in series.
+                  removing, or moving any jumper or LED on the breadboard. Keep the mandatory 470 Ω
+                  resistor in series.
                 </section>
 
-                <div className="workspace-grid">
-                  <section className="panel">
-                    <div className="panel-header">
-                      <h2>Live Instrument Panel</h2>
-                      <div className="button-row">
-                        {serialState !== "connected" ? (
-                          <button
-                            type="button"
-                            className="btn btn-primary btn-sm"
-                            onClick={() => void handleConnectSerial()}
-                          >
-                            Connect ESP32
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={() => void handleDisconnectSerial()}
-                          >
-                            Disconnect
-                          </button>
-                        )}
-                      </div>
-                    </div>
+                {/* Full-width 3D Interactive Tinkercad-style Breadboard */}
+                <InteractiveBreadboard
+                  mode={activeSession.mode}
+                  ledEnergized={
+                    activeSession.mode === "simulation"
+                      ? simLedOn
+                      : !isTelemetryStale && Boolean(latestFrame?.gpio.led_output)
+                  }
+                  measuredCurrentMa={
+                    isTelemetryStale ? null : (latestIngest?.computed_current_ma ?? null)
+                  }
+                  state={breadboardState}
+                  onChange={setBreadboardState}
+                  busy={simBusy}
+                  onMeasureCircuit={
+                    activeSession.mode === "simulation"
+                      ? (scenario, count, ledOn) => {
+                          const sawFault = report?.diagnostic_history.some(
+                            (ev) => ev.rule_code === "LED_NO_CURRENT"
+                          );
+                          const mapped: SimulatorScenarioId =
+                            scenario === "healthy_led_path" && sawFault
+                              ? "restored_led_path"
+                              : scenario;
+                          void handleRunSimulatorScenario(mapped, count, ledOn);
+                        }
+                      : undefined
+                  }
+                />
 
-                    {isTelemetryStale && (
-                      <div className="stale-warning">
-                        Telemetry is stale (&gt; 2 s without a valid advancing frame). Do not rely
-                        on cached readings as live evidence.
-                      </div>
-                    )}
+                {/* Full-width Clear Measured Current Chart */}
+                <CurrentChart
+                  samples={chartSamples}
+                  calibration={calibration}
+                  mode={activeSession.mode}
+                  isStale={isTelemetryStale}
+                />
 
-                    <div className="readout-grid">
-                      <div className="readout-cell">
-                        <span className="readout-label">LED Output</span>
-                        <span className="readout-value">
-                          {latestFrame ? (latestFrame.gpio.led_output ? "ON" : "OFF") : "—"}
-                        </span>
+                {/* Balanced 2-column Instrument & Tutor Deck */}
+                <div className="workbench-deck">
+                  <div className="stack">
+                    <section className="panel">
+                      <div className="panel-header">
+                        <h2>Live Measurements</h2>
+                        <div className="button-row">
+                          {activeSession.mode === "simulation" ? (
+                            <span className="badge badge-simulation">
+                              <span className="badge-dot" aria-hidden="true" />
+                              SIMULATION
+                            </span>
+                          ) : serialState !== "connected" ? (
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              disabled={serialState === "unsupported"}
+                              onClick={() => void handleConnectSerial()}
+                            >
+                              Connect ESP32
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => void handleDisconnectSerial()}
+                            >
+                              Disconnect
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <div className="readout-cell">
-                        <span className="readout-label">Shunt Voltage</span>
-                        <span className="readout-value">
-                          {latestFrame ? `${latestFrame.analog.led_sense_mv.toFixed(0)} mV` : "— mV"}
-                        </span>
-                      </div>
-                      <div className="readout-cell">
-                        <span className="readout-label">Current (Backend)</span>
-                        <span className="readout-value">
-                          {formatCurrent(latestIngest?.computed_current_ma)}
-                        </span>
-                      </div>
-                      <div className="readout-cell">
-                        <span className="readout-label">Button / Pot ADC</span>
-                        <span className="readout-value">
-                          {latestFrame
-                            ? `${latestFrame.gpio.button_pressed ? "PRESSED" : "RELEASED"} / ${latestFrame.analog.pot_raw}`
-                            : "— / —"}
-                        </span>
-                      </div>
-                    </div>
 
-                    <p className="muted small">
-                      Device: <code>{latestFrame?.device_id ?? "—"}</code> · FW:{" "}
-                      <code>{latestFrame?.firmware_version ?? "—"}</code> · Seq:{" "}
-                      <code>{latestFrame?.sequence ?? "—"}</code>
-                    </p>
-                  </section>
-
-                  <section className="panel">
-                    <div className="panel-header">
-                      <h2>Deterministic Diagnosis</h2>
-                      {diagnosis && (
-                        <span className={`diag-pill diag-${diagnosis.severity}`}>
-                          {diagnosis.rule_code}
-                        </span>
+                      {isTelemetryStale && (
+                        <div className="stale-warning" role="status">
+                          Telemetry is stale (&gt; 2 s without a valid advancing frame). Cached
+                          values are hidden from live status.
+                        </div>
                       )}
-                    </div>
-                    {!diagnosis ? (
-                      <div className="state-box">
-                        Waiting for validated ESP32 telemetry to evaluate deterministic rules.
+
+                      <div className="readout-grid">
+                        <div className="readout-cell">
+                          <span className="readout-label">LED Output</span>
+                          <span className="readout-value tabular">
+                            {!isTelemetryStale && latestFrame
+                              ? latestFrame.gpio.led_output
+                                ? "ON"
+                                : "OFF"
+                              : "—"}
+                          </span>
+                        </div>
+                        <div className="readout-cell">
+                          <span className="readout-label">Shunt Voltage</span>
+                          <span className="readout-value tabular">
+                            {!isTelemetryStale && latestFrame
+                              ? `${latestFrame.analog.led_sense_mv.toFixed(0)} mV`
+                              : "— mV"}
+                          </span>
+                        </div>
+                        <div className="readout-cell">
+                          <span className="readout-label">Current (Backend)</span>
+                          <span className="readout-value tabular">
+                            {!isTelemetryStale
+                              ? formatCurrent(latestIngest?.computed_current_ma)
+                              : "— mA"}
+                          </span>
+                        </div>
+                        <div className="readout-cell">
+                          <span className="readout-label">Button / Pot ADC</span>
+                          <span className="readout-value tabular">
+                            {!isTelemetryStale && latestFrame
+                              ? `${latestFrame.gpio.button_pressed ? "PRESSED" : "RELEASED"} / ${latestFrame.analog.pot_raw}`
+                              : "— / —"}
+                          </span>
+                        </div>
                       </div>
-                    ) : (
-                      <div className="stack-sm">
-                        <p>
-                          <strong>State:</strong> <code>{diagnosis.state}</code> ·{" "}
-                          <strong>Certainty:</strong> <code>{diagnosis.certainty}</code>
-                        </p>
-                        <p>{diagnosis.message}</p>
+
+                      <p className="muted small tabular">
+                        Device: <code>{latestFrame?.device_id ?? "—"}</code> · FW:{" "}
+                        <code>{latestFrame?.firmware_version ?? "—"}</code> · Seq:{" "}
+                        <code>{latestFrame?.sequence ?? "—"}</code>
+                      </p>
+                    </section>
+
+                    <DiagnosisCard diagnosis={diagnosis} isStale={isTelemetryStale} />
+
+                    <section className="panel">
+                      <h2>Calibration Baseline</h2>
+                      <p className="muted small">
+                        Collect at least {calRequired} stable healthy LED-ON samples, then save the
+                        median baseline.
+                      </p>
+                      <div className="progress-track" aria-label="Calibration sample progress">
+                        <div
+                          className="progress-fill"
+                          style={{
+                            width: `${Math.min(100, (onSampleCount / calRequired) * 100)}%`,
+                          }}
+                        />
+                      </div>
+                      <div className="locale-control">
+                        <label htmlFor="tolerance-select">Band Tolerance</label>
+                        <select
+                          id="tolerance-select"
+                          value={String(tolerancePct)}
+                          onChange={(event) => setTolerancePct(Number(event.target.value))}
+                        >
+                          <option value="0.25">±25%</option>
+                          <option value="0.35">±35% (default)</option>
+                          <option value="0.5">±50%</option>
+                        </select>
+                      </div>
+                      <p className="small tabular mt-sm">
+                        ON samples recorded: <strong>{onSampleCount}</strong> / {calRequired}
+                      </p>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={calBusy || onSampleCount < calRequired}
+                        onClick={() => void handleCalibrate()}
+                      >
+                        {calBusy ? "Calibrating…" : "Calibrate Healthy Baseline"}
+                      </button>
+                      {calibration && (
                         <dl className="pin-list">
                           <div>
-                            <dt>Window Median</dt>
-                            <dd>
-                              {typeof diagnosis.evidence.median_current_ma === "number"
-                                ? `${diagnosis.evidence.median_current_ma.toFixed(2)} mA`
-                                : "—"}
+                            <dt>Median Healthy</dt>
+                            <dd className="tabular">{calibration.healthy_current_ma.toFixed(2)} mA</dd>
+                          </div>
+                          <div>
+                            <dt>Expected Band</dt>
+                            <dd className="tabular">
+                              {calibration.band_low_ma.toFixed(2)}–{calibration.band_high_ma.toFixed(2)} mA
                             </dd>
                           </div>
                           <div>
-                            <dt>Window Samples</dt>
-                            <dd>{String(diagnosis.evidence.window_sample_count ?? "—")}</dd>
+                            <dt>Samples Used</dt>
+                            <dd className="tabular">{calibration.sample_count}</dd>
                           </div>
-                          <div>
-                            <dt>Latest Shunt mV</dt>
-                            <dd>
-                              {typeof diagnosis.evidence.latest_sense_mv === "number"
-                                ? `${diagnosis.evidence.latest_sense_mv.toFixed(0)} mV / ${String(diagnosis.evidence.shunt_ohms ?? 100)} Ω`
-                                : "—"}
-                            </dd>
-                          </div>
-                          {typeof diagnosis.evidence.expected_band_low_ma === "number" &&
-                            typeof diagnosis.evidence.expected_band_high_ma === "number" && (
-                              <div>
-                                <dt>Expected Band</dt>
-                                <dd>
-                                  {diagnosis.evidence.expected_band_low_ma.toFixed(2)}–
-                                  {diagnosis.evidence.expected_band_high_ma.toFixed(2)} mA
-                                </dd>
-                              </div>
-                            )}
-                          {typeof diagnosis.evidence.client_current_discrepancy_ma === "number" && (
-                            <div>
-                              <dt>Derived Discrepancy</dt>
-                              <dd>{diagnosis.evidence.client_current_discrepancy_ma.toFixed(2)} mA</dd>
-                            </div>
-                          )}
                         </dl>
-                        <div className="uncertainty-box">
-                          <strong>Uncertainty &amp; Scope:</strong> {diagnosis.uncertainty_note}
-                        </div>
-                      </div>
-                    )}
-                  </section>
+                      )}
+                    </section>
 
-                  <section className="panel">
-                    <h2>Calibration Baseline</h2>
-                    <p className="muted small">
-                      Collect at least {calRequired} stable healthy LED-ON samples, then save the
-                      median baseline.
-                    </p>
-                    <div className="progress-track" aria-label="Calibration sample progress">
-                      <div
-                        className="progress-fill"
-                        style={{
-                          width: `${Math.min(100, (onSampleCount / calRequired) * 100)}%`,
-                        }}
+                    {activeSession.mode === "simulation" && (
+                      <SimulatorPanel
+                        scenarios={simScenarios}
+                        activeScenario={simScenarioId}
+                        virtualLedOn={simLedOn}
+                        busy={simBusy}
+                        onSelectScenario={setSimScenarioId}
+                        onRunScenario={(id, count, ledOn) =>
+                          void handleRunSimulatorScenario(id, count, ledOn)
+                        }
+                        onEmit={(count, ledOn) => void handleEmitSimulated(count, ledOn)}
+                        onReset={(clearCal) => void handleResetSimulator(clearCal)}
                       />
-                    </div>
-                    <div className="locale-control">
-                      <label htmlFor="tolerance-select">Band Tolerance</label>
-                      <select
-                        id="tolerance-select"
-                        value={String(tolerancePct)}
-                        onChange={(event) => setTolerancePct(Number(event.target.value))}
-                      >
-                        <option value="0.25">±25%</option>
-                        <option value="0.35">±35% (default)</option>
-                        <option value="0.5">±50%</option>
-                      </select>
-                    </div>
-                    <p className="small">
-                      ON samples recorded: <strong>{onSampleCount}</strong> / {calRequired}
-                    </p>
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      disabled={calBusy || onSampleCount < calRequired}
-                      onClick={() => void handleCalibrate()}
-                    >
-                      {calBusy ? "Calibrating…" : "Calibrate Healthy Baseline"}
-                    </button>
-                    {calibration && (
-                      <dl className="pin-list">
-                        <div>
-                          <dt>Median Healthy</dt>
-                          <dd>{calibration.healthy_current_ma.toFixed(2)} mA</dd>
-                        </div>
-                        <div>
-                          <dt>Expected Band</dt>
-                          <dd>
-                            {calibration.band_low_ma.toFixed(2)}–{calibration.band_high_ma.toFixed(2)} mA
-                          </dd>
-                        </div>
-                        <div>
-                          <dt>Samples Used</dt>
-                          <dd>{calibration.sample_count}</dd>
-                        </div>
-                      </dl>
                     )}
-                  </section>
+
+                    <section className="panel">
+                      <div className="panel-header">
+                        <h2>Propose &amp; Confirm Actions</h2>
+                        <span className="pill-neutral">Learner click required</span>
+                      </div>
+                      <div className="button-row">
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={testBusy || overLimitActive}
+                          onClick={() =>
+                            void handleProposeTest(
+                              "SET_LED_ON",
+                              "Enable LED test output (10 s firmware auto-off) to measure shunt current."
+                            )
+                          }
+                        >
+                          Run LED Test (Propose ON)
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={testBusy}
+                          onClick={() =>
+                            void handleProposeTest(
+                              "SET_LED_OFF",
+                              "Turn LED test output OFF safely before wiring inspection."
+                            )
+                          }
+                        >
+                          Turn LED OFF
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={testBusy}
+                          onClick={() =>
+                            void handleProposeTest(
+                              "CHECK_LED_POLARITY",
+                              "With LED output OFF, verify long leg (anode) faces the 470 Ω resistor."
+                            )
+                          }
+                        >
+                          Check Polarity
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={testBusy}
+                          onClick={() =>
+                            void handleProposeTest(
+                              "CHECK_JUMPER",
+                              "With LED output OFF, check jumper continuity between GPIO18, 470 Ω, LED, 100 Ω shunt, and GND."
+                            )
+                          }
+                        >
+                          Check Jumper
+                        </button>
+                      </div>
+
+                      {pendingTests.length === 0 ? (
+                        <div className="state-box mt-sm">No pending learner-confirmation actions.</div>
+                      ) : (
+                        <div className="stack-sm mt-sm">
+                          {pendingTests.map((run) => (
+                            <article key={run.id} className="pending-card">
+                              <div>
+                                <div className="eyebrow">PENDING CONFIRMATION · {run.test_code}</div>
+                                <p>{run.reason}</p>
+                                <p className="muted small">
+                                  {run.test_code === "SET_LED_ON" &&
+                                    'Allow-listed command: {"type":"command","action":"set_led","value":true}'}
+                                  {run.test_code === "SET_LED_OFF" &&
+                                    'Allow-listed command: {"type":"command","action":"set_led","value":false}'}
+                                  {run.test_code === "REPEAT_CURRENT_SAMPLE" &&
+                                    'Allow-listed command: {"type":"command","action":"ping"}'}
+                                  {(run.test_code === "CHECK_LED_POLARITY" ||
+                                    run.test_code === "CHECK_JUMPER") &&
+                                    "Manual learner inspection only — no GPIO command will be sent."}
+                                </p>
+                              </div>
+                              <div className="button-row">
+                                <button
+                                  type="button"
+                                  className="btn btn-primary btn-sm"
+                                  disabled={testBusy}
+                                  onClick={() => void handleApproveAndSendTest(run)}
+                                >
+                                  Confirm
+                                  {run.test_code.startsWith("SET_LED") ||
+                                  run.test_code === "REPEAT_CURRENT_SAMPLE"
+                                    ? " & Send"
+                                    : " Inspection"}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  disabled={testBusy}
+                                  onClick={() => void handleCancelTest(run.id)}
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </article>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  </div>
+
+                  {/* Right column: Sarvam Tutor */}
+                  <TutorPanel
+                    sessionId={activeSession.id}
+                    defaultLocale={activeSession.locale}
+                    onPendingTestCreated={() => {
+                      void benchmateApi
+                        .listTestRuns(activeSession.id)
+                        .then(setTestRuns)
+                        .catch(() => undefined);
+                    }}
+                  />
                 </div>
 
-                <section className="panel">
-                  <div className="panel-header">
-                    <h2>Propose &amp; Confirm Hardware Actions</h2>
-                    <span className="pill-neutral">No command sends without Confirm click</span>
-                  </div>
-                  <div className="button-row">
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      disabled={testBusy || overLimitActive}
-                      onClick={() =>
-                        void handleProposeTest(
-                          "SET_LED_ON",
-                          "Enable LED test output (10 s firmware auto-off) to measure shunt current."
-                        )
-                      }
-                    >
-                      Run LED Test (Propose ON)
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      disabled={testBusy}
-                      onClick={() =>
-                        void handleProposeTest(
-                          "SET_LED_OFF",
-                          "Turn LED test output OFF safely before wiring inspection."
-                        )
-                      }
-                    >
-                      Turn LED OFF (Propose OFF)
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      disabled={testBusy}
-                      onClick={() =>
-                        void handleProposeTest(
-                          "CHECK_LED_POLARITY",
-                          "With LED output OFF, verify long leg (anode) faces the 470 Ω resistor."
-                        )
-                      }
-                    >
-                      Propose Polarity Check
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      disabled={testBusy}
-                      onClick={() =>
-                        void handleProposeTest(
-                          "CHECK_JUMPER",
-                          "With LED output OFF, check jumper continuity between GPIO18, 470 Ω, LED, 100 Ω shunt, and GND."
-                        )
-                      }
-                    >
-                      Propose Jumper Check
-                    </button>
-                  </div>
-
-                  {pendingTests.length === 0 ? (
-                    <div className="state-box mt-sm">No pending learner-confirmation actions.</div>
-                  ) : (
-                    <div className="stack-sm mt-sm">
-                      {pendingTests.map((run) => (
-                        <article key={run.id} className="pending-card">
-                          <div>
-                            <div className="eyebrow">PENDING CONFIRMATION · {run.test_code}</div>
-                            <p>{run.reason}</p>
-                            <p className="muted small">
-                              {run.test_code === "SET_LED_ON" &&
-                                'Allow-listed serial command: {"type":"command","action":"set_led","value":true}'}
-                              {run.test_code === "SET_LED_OFF" &&
-                                'Allow-listed serial command: {"type":"command","action":"set_led","value":false}'}
-                              {run.test_code === "REPEAT_CURRENT_SAMPLE" &&
-                                'Allow-listed serial command: {"type":"command","action":"ping"}'}
-                              {(run.test_code === "CHECK_LED_POLARITY" ||
-                                run.test_code === "CHECK_JUMPER") &&
-                                "Manual learner inspection only — no GPIO command will be sent."}
-                            </p>
-                          </div>
-                          <div className="button-row">
-                            <button
-                              type="button"
-                              className="btn btn-primary"
-                              disabled={testBusy}
-                              onClick={() => void handleApproveAndSendTest(run)}
-                            >
-                              Confirm{run.test_code.startsWith("SET_LED") || run.test_code === "REPEAT_CURRENT_SAMPLE" ? " & Send to ESP32" : " Inspection"}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-secondary"
-                              disabled={testBusy}
-                              onClick={() => void handleCancelTest(run.id)}
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        </article>
-                      ))}
-                    </div>
-                  )}
-                </section>
-
-                <section className="panel">
-                  <h2>Wiring Reference ({activeExperiment?.definition.default_board_profile ?? "esp32-wroom32-devkit-v1"})</h2>
+                {/* Collapsible 2D classic schematic reference */}
+                <details className="panel schematic-details">
+                  <summary>Classic 2D Circuit Schematic &amp; Pin Table (Click to expand)</summary>
+                  <CircuitSchematic
+                    ledOutput={isTelemetryStale ? null : (latestFrame?.gpio.led_output ?? null)}
+                    shuntOhms={activeExperiment?.definition.shunt_ohms ?? 100}
+                    limiterOhms={activeExperiment?.definition.series_limiter_ohms ?? 470}
+                    ledPin={activeExperiment?.definition.pins.led_output ?? "GPIO18"}
+                    sensePin={activeExperiment?.definition.pins.current_sense_adc ?? "GPIO34"}
+                  />
                   {activeExperiment && (
                     <dl className="pin-list">
                       {Object.entries(activeExperiment.definition.pins).map(([role, pin]) => (
@@ -1146,86 +1468,66 @@ export function App() {
                       ))}
                     </dl>
                   )}
-                </section>
+                </details>
 
-                <TutorPanel
-                  sessionId={activeSession.id}
-                  defaultLocale={activeSession.locale}
-                  onPendingTestCreated={() => {
-                    void benchmateApi
-                      .listTestRuns(activeSession.id)
-                      .then(setTestRuns)
-                      .catch(() => undefined);
-                  }}
-                />
+                {/* Bottom strip: Diagnostic event timeline */}
+                <section className="panel">
+                  <div className="panel-header">
+                    <h2>Diagnostic Event Timeline</h2>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => void loadReport()}
+                    >
+                      Refresh Timeline
+                    </button>
+                  </div>
+                  {!report || report.diagnostic_history.length === 0 ? (
+                    <div className="state-box">No diagnostic rule transitions recorded yet.</div>
+                  ) : (
+                    <div className="timeline-strip">
+                      {report.diagnostic_history.slice(0, 8).map((ev, idx) => (
+                        <div key={`${ev.created_at}-${idx}`} className="timeline-item">
+                          <span className={`diag-pill diag-${ev.severity}`}>{ev.rule_code}</span>
+                          <span className="tabular small">
+                            {typeof ev.evidence.median_current_ma === "number"
+                              ? `${ev.evidence.median_current_ma.toFixed(2)} mA`
+                              : "—"}
+                          </span>
+                          <span className="muted small">
+                            {new Date(ev.created_at).toLocaleTimeString()}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
               </>
             )}
           </div>
         )}
 
-        {view === "report" && (
-          <div className="stack">
-            <section className="panel">
-              <div className="panel-header">
-                <h2>Experiment Evidence Report</h2>
-                <div className="button-row">
-                  <ModeBadge mode={activeSession?.mode ?? null} />
-                  {activeSession && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      disabled={reportBusy}
-                      onClick={() => void loadReport()}
-                    >
-                      {reportBusy ? "Refreshing…" : "Refresh Report"}
-                    </button>
-                  )}
-                </div>
-              </div>
+        {view === "challenge" && (
+          <ChallengeView
+            session={activeSession}
+            calibration={calibration}
+            diagnosis={diagnosis}
+            isStale={isTelemetryStale}
+            verifyBusy={verifyBusy}
+            onVerify={() => void handleVerifyChallenge()}
+            onGoHome={() => navigate("home")}
+            onGoWorkspace={() => navigate("workspace")}
+          />
+        )}
 
-              {!activeSession ? (
-                <div className="state-box">No active session loaded for reporting.</div>
-              ) : !report ? (
-                <div className="state-box">Loading report…</div>
-              ) : (
-                <div className="stack">
-                  <dl className="spec-strip wide">
-                    <div>
-                      <dt>Data Source</dt>
-                      <dd>{report.data_source_label}</dd>
-                    </div>
-                    <div>
-                      <dt>Session UUID</dt>
-                      <dd>{report.session.id}</dd>
-                    </div>
-                    <div>
-                      <dt>Persisted Samples</dt>
-                      <dd>{report.sample_count}</dd>
-                    </div>
-                    <div>
-                      <dt>Started</dt>
-                      <dd>{formatTimestamp(report.session.started_at)}</dd>
-                    </div>
-                  </dl>
-                  {report.calibration && (
-                    <div className="state-box">
-                      <strong>Baseline Calibration:</strong>{" "}
-                      {report.calibration.healthy_current_ma.toFixed(2)} mA (band{" "}
-                      {report.calibration.band_low_ma.toFixed(2)}–
-                      {report.calibration.band_high_ma.toFixed(2)} mA,{" "}
-                      {report.calibration.sample_count} samples)
-                    </div>
-                  )}
-                  {report.latest_diagnosis && (
-                    <div className="state-box">
-                      <strong>Latest Rule:</strong> <code>{report.latest_diagnosis.rule_code}</code>{" "}
-                      — {report.latest_diagnosis.message}
-                    </div>
-                  )}
-                </div>
-              )}
-            </section>
-          </div>
+        {view === "report" && (
+          <ReportView
+            session={activeSession}
+            report={report}
+            busy={reportBusy}
+            onRefresh={() => void loadReport()}
+            onGoHome={() => navigate("home")}
+          />
         )}
       </main>
     </div>

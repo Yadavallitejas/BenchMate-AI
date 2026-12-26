@@ -148,12 +148,23 @@ class LabRepository:
         finally:
             conn.close()
 
-    def save_calibration(self, session_id: UUID, calibration: dict[str, Any]) -> None:
+    def save_calibration(self, session_id: UUID, calibration: dict[str, Any] | None) -> None:
         conn = self._connect()
         try:
             conn.execute(
                 "UPDATE sessions SET calibration_json = ? WHERE id = ?",
-                (json.dumps(calibration, default=str), str(session_id)),
+                (json.dumps(calibration, default=str) if calibration is not None else None, str(session_id)),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def end_session(self, session_id: UUID, ended_at: datetime) -> None:
+        conn = self._connect()
+        try:
+            conn.execute(
+                "UPDATE sessions SET status = 'completed', ended_at = ? WHERE id = ?",
+                (ended_at.isoformat(), str(session_id)),
             )
             conn.commit()
         finally:

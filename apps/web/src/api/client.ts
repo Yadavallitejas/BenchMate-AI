@@ -9,6 +9,9 @@ import type {
   SessionLocale,
   SessionReportResponse,
   SessionResponse,
+  SimulatorScenarioId,
+  SimulatorScenarioInfo,
+  SimulatorStepResponse,
   SpeechResponse,
   TelemetryIngestResponse,
   TelemetryV1,
@@ -104,6 +107,34 @@ export const benchmateApi = {
     }),
   getSession: (sessionId: string) =>
     requestJson<SessionResponse>(`/api/v1/sessions/${encodeURIComponent(sessionId)}`),
+  endSession: (sessionId: string) =>
+    requestJson<SessionResponse>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/end`, {
+      method: "POST",
+    }),
+  listSimulatorScenarios: () =>
+    requestJson<SimulatorScenarioInfo[]>("/api/v1/simulator/scenarios"),
+  stepSimulator: (
+    sessionId: string,
+    payload: { scenario_id: SimulatorScenarioId; led_output: boolean; count: number }
+  ) =>
+    requestJson<SimulatorStepResponse>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/simulator/step`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+  resetSimulator: (
+    sessionId: string,
+    payload: { scenario_id: SimulatorScenarioId; clear_calibration?: boolean }
+  ) =>
+    requestJson<SessionResponse>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/simulator/reset`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
   ingestTelemetry: (sessionId: string, frame: TelemetryV1) =>
     requestJson<TelemetryIngestResponse>(
       `/api/v1/sessions/${encodeURIComponent(sessionId)}/telemetry`,

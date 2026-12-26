@@ -28,6 +28,7 @@ export function TutorPanel({
 
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
+  const [transcriptMeta, setTranscriptMeta] = useState<string | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const startedAtRef = useRef<number>(0);
@@ -110,6 +111,9 @@ export function TutorPanel({
           })
           .then((res) => {
             setInput(res.transcript);
+            setTranscriptMeta(
+              `Transcript ready (${res.model} · ${res.mode}${res.language_code ? ` · ${res.language_code}` : ""}) — review before sending.`
+            );
           })
           .catch((err) => {
             setError(err instanceof Error ? err.message : "Voice transcription failed.");
@@ -150,6 +154,7 @@ export function TutorPanel({
         });
         setLatestReply(reply);
         setInput("");
+        setTranscriptMeta(null);
         const updatedTurns = await benchmateApi.listTurns(sessionId);
         setTurns(updatedTurns);
         if (reply.pending_test) {
@@ -238,8 +243,16 @@ export function TutorPanel({
           rows={3}
           placeholder="Why is my LED not glowing?"
           value={input}
-          onChange={(e) => setInput(e.target.value)}
+          onChange={(e) => {
+            setInput(e.target.value);
+            if (!e.target.value.trim()) setTranscriptMeta(null);
+          }}
         />
+        {transcriptMeta && (
+          <p className="muted small" role="status">
+            {transcriptMeta}
+          </p>
+        )}
         <div className="button-row">
           <button type="submit" className="btn btn-primary btn-sm" disabled={busy || transcribing}>
             {busy ? "Thinking…" : "Ask Tutor"}
@@ -274,7 +287,7 @@ export function TutorPanel({
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              disabled={speechBusy}
+              disabled={speechBusy || !latestReply.response_text.trim()}
               onClick={() => void handlePlaySpeech(latestReply.response_text)}
             >
               {speechBusy ? "Generating audio…" : "Speak Response (Bulbul)"}
@@ -299,11 +312,14 @@ export function TutorPanel({
         <div className="mt-sm">
           <span className="meta-label">Session Transcript ({turns.length})</span>
           <ul className="ack-list mt-sm">
-            {turns.slice(-6).map((t) => (
-              <li key={t.id}>
-                <strong>{t.role === "user" ? "You" : "BenchMate"}:</strong> {t.text}
-              </li>
-            ))}
+            {turns
+              .slice(-6)
+              .filter((t) => t.text.trim().length > 0)
+              .map((t) => (
+                <li key={t.id}>
+                  <strong>{t.role === "user" ? "You" : "BenchMate"}:</strong> {t.text}
+                </li>
+              ))}
           </ul>
         </div>
       )}

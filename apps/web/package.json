@@ -8,7 +8,9 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
-    "test:parser": "node --test src/serial/parser.test.ts"
+    "test:parser": "node --test src/serial/parser.test.ts",
+    "test:breadboard": "node --test src/simulation/breadboardCircuit.test.ts",
+    "test:ui": "esbuild src/components/states.test.tsx --bundle --platform=node --format=cjs --jsx=automatic --outfile=.test-dist/states.test.cjs && node --test .test-dist/states.test.cjs"
   },
   "dependencies": {
     "react": "^19.0.0",

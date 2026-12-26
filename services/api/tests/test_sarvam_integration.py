@@ -374,3 +374,38 @@ def test_retry_policy_for_429_503_400_403_402(tmp_path: Path) -> None:
             await c429_always.transcribe_audio(audio_bytes=b"abc", filename="a.wav", content_type="audio/wav")
 
     asyncio.run(_run())
+
+
+def test_tutor_falls_back_when_model_returns_empty_content(tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v2/chat/completions"
+        payload = json.loads(request.content.decode("utf-8"))
+        assert payload.get("reasoning_effort") == "none"
+        return httpx.Response(
+            200,
+            json={
+                "id": "chat-empty",
+                "model": "sarvam-105b",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "length",
+                        "message": {"role": "assistant", "content": None, "reasoning_content": "cut off..."},
+                    }
+                ],
+            },
+        )
+
+    settings = _settings(tmp_path)
+    sarvam = SarvamClient(settings, transport=httpx.MockTransport(handler), sleep_fn=_noop_sleep)
+    with TestClient(create_app(settings, sarvam_client=sarvam)) as client:
+        sid = _create_session(client)
+        resp = client.post(
+            f"/api/v1/sessions/{sid}/turn",
+            json={"message": "What should I do next?", "language_code": "en-IN"},
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["fallback_used"] is True
+        assert body["response_text"].strip() != ""
+        assert "empty reply" in (body["fallback_reason"] or "").lower()

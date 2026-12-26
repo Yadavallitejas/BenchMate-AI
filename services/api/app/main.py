@@ -44,6 +44,10 @@ from app.schemas import (
     SessionCreateRequest,
     SessionReportResponse,
     SessionResponse,
+    SimulatorResetRequest,
+    SimulatorScenarioInfo,
+    SimulatorStepRequest,
+    SimulatorStepResponse,
     SpeechRequest,
     SpeechResponse,
     TelemetryIngestResponse,
@@ -157,6 +161,79 @@ def create_app(
             return service.get_session(session_id)
         except ResourceNotFoundError as exc:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    @application.post("/api/v1/sessions/{session_id}/end", response_model=SessionResponse, tags=["sessions"])
+    async def end_session(
+        session_id: UUID,
+        service: LabService = Depends(get_service),
+        hub: SessionEventHub = Depends(get_hub),
+    ) -> SessionResponse:
+        try:
+            ended = service.end_session(session_id)
+        except ResourceNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        await hub.broadcast(session_id, {"event": "session_ended", "data": ended.model_dump(mode="json")})
+        return ended
+
+    @application.get(
+        "/api/v1/simulator/scenarios",
+        response_model=list[SimulatorScenarioInfo],
+        tags=["simulator"],
+    )
+    def list_simulator_scenarios(
+        service: LabService = Depends(get_service),
+    ) -> list[SimulatorScenarioInfo]:
+        return service.list_simulator_scenarios()
+
+    @application.post(
+        "/api/v1/sessions/{session_id}/simulator/step",
+        response_model=SimulatorStepResponse,
+        tags=["simulator"],
+    )
+    async def step_simulator(
+        session_id: UUID,
+        payload: SimulatorStepRequest,
+        service: LabService = Depends(get_service),
+        hub: SessionEventHub = Depends(get_hub),
+    ) -> SimulatorStepResponse:
+        try:
+            result = service.step_simulator(session_id, payload)
+        except ResourceNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        except SessionConflictError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        await hub.broadcast(
+            session_id,
+            {
+                "event": "telemetry",
+                "data": result.last_ingest.model_dump(mode="json"),
+                "frame": result.last_frame.model_dump(mode="json"),
+            },
+        )
+        return result
+
+    @application.post(
+        "/api/v1/sessions/{session_id}/simulator/reset",
+        response_model=SessionResponse,
+        tags=["simulator"],
+    )
+    async def reset_simulator(
+        session_id: UUID,
+        payload: SimulatorResetRequest,
+        service: LabService = Depends(get_service),
+        hub: SessionEventHub = Depends(get_hub),
+    ) -> SessionResponse:
+        try:
+            updated = service.reset_simulator(session_id, payload)
+        except ResourceNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        except SessionConflictError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        await hub.broadcast(
+            session_id,
+            {"event": "simulator_reset", "data": {"scenario_id": payload.scenario_id}},
+        )
+        return updated
 
     @application.post(
         "/api/v1/sessions/{session_id}/telemetry",

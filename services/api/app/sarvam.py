@@ -344,8 +344,8 @@ class SarvamClient:
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
         tool_choice: str | None = "auto",
-        max_tokens: int = 1200,
-        reasoning_effort: str | None = "low",
+        max_tokens: int = 1500,
+        reasoning_effort: str | None = "none",
     ) -> ChatResult:
         """Call Sarvam 105B V2 POST /v2/chat/completions (never legacy V1)."""
         model = self._settings.sarvam_chat_model
