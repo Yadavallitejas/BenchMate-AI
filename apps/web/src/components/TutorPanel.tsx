@@ -10,6 +10,12 @@ interface TutorPanelProps {
   onPendingTestCreated: () => void;
 }
 
+const STARTER_PROMPTS: Array<{ label: string; text: string; locale?: SessionLocale }> = [
+  { label: "Why isn't my LED glowing?", text: "Why is my LED not glowing?" },
+  { label: "What should I do next?", text: "What should I do next with my circuit?" },
+  { label: "Explain my reading in Telugu", text: "నా సర్క్యూట్ రీడింగ్‌ను తెలుగులో సులభంగా వివరించండి.", locale: "te-IN" },
+];
+
 export function TutorPanel({
   sessionId,
   defaultLocale,
@@ -34,6 +40,8 @@ export function TutorPanel({
   const startedAtRef = useRef<number>(0);
   const timerRef = useRef<number | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
     setLocale(defaultLocale);
@@ -51,6 +59,10 @@ export function TutorPanel({
       active = false;
     };
   }, [sessionId]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [turns.length, busy]);
 
   useEffect(() => {
     return () => {
@@ -75,7 +87,7 @@ export function TutorPanel({
   const startRecording = useCallback(async () => {
     setError(null);
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      setError("Voice recording is not supported in this browser. Use text input instead.");
+      setError("Voice recording is not supported in this browser. Type your question instead.");
       return;
     }
     try {
@@ -99,7 +111,7 @@ export function TutorPanel({
         streamRef.current = null;
 
         if (blob.size === 0) {
-          setError("No audio captured. Please try again or use text input.");
+          setError("No audio captured. Please try again or type your question.");
           return;
         }
         setTranscribing(true);
@@ -112,8 +124,9 @@ export function TutorPanel({
           .then((res) => {
             setInput(res.transcript);
             setTranscriptMeta(
-              `Transcript ready (${res.model} · ${res.mode}${res.language_code ? ` · ${res.language_code}` : ""}) — review before sending.`
+              `Transcript ready (${res.model} · ${res.mode}${res.language_code ? ` · ${res.language_code}` : ""}) — review and press Ask AI.`
             );
+            inputRef.current?.focus();
           })
           .catch((err) => {
             setError(err instanceof Error ? err.message : "Voice transcription failed.");
@@ -133,40 +146,55 @@ export function TutorPanel({
         }
       }, 200);
     } catch {
-      setError("Microphone permission denied or unavailable. Use text input instead.");
+      setError("Microphone permission denied or unavailable. Type your question instead.");
     }
   }, [locale, sessionId, stopRecording, sttMode]);
 
-  const handleSubmitTurn = useCallback(
-    async (event: React.FormEvent) => {
-      event.preventDefault();
-      const message = input.trim();
+  const sendMessage = useCallback(
+    async (text: string, langOverride?: SessionLocale) => {
+      const message = text.trim();
       if (!message) {
         setError("Type a question or record a short voice clip first.");
         return;
       }
+      const targetLocale = langOverride ?? locale;
+      if (langOverride) setLocale(langOverride);
+
       setBusy(true);
       setError(null);
       try {
         const reply = await benchmateApi.submitTurn(sessionId, {
           message,
-          language_code: locale,
+          language_code: targetLocale,
         });
         setLatestReply(reply);
         setInput("");
         setTranscriptMeta(null);
+        // Clear previous speech audio so stale audio never sits under a new reply.
+        setAudioUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return null;
+        });
         const updatedTurns = await benchmateApi.listTurns(sessionId);
         setTurns(updatedTurns);
         if (reply.pending_test) {
           onPendingTestCreated();
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Tutor request failed.");
+        setError(err instanceof Error ? err.message : "AI Tutor request failed.");
       } finally {
         setBusy(false);
       }
     },
-    [input, locale, onPendingTestCreated, sessionId]
+    [locale, onPendingTestCreated, sessionId]
+  );
+
+  const handleSubmitTurn = useCallback(
+    async (event: React.FormEvent) => {
+      event.preventDefault();
+      await sendMessage(input);
+    },
+    [input, sendMessage]
   );
 
   const handlePlaySpeech = useCallback(
@@ -184,9 +212,10 @@ export function TutorPanel({
           bytes[i] = binary.charCodeAt(i);
         }
         const blob = new Blob([bytes], { type: res.mime_type });
-        if (audioUrl) URL.revokeObjectURL(audioUrl);
-        const nextUrl = URL.createObjectURL(blob);
-        setAudioUrl(nextUrl);
+        setAudioUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return URL.createObjectURL(blob);
+        });
       } catch (err) {
         setError(
           err instanceof Error
@@ -197,34 +226,73 @@ export function TutorPanel({
         setSpeechBusy(false);
       }
     },
-    [audioUrl, locale, sessionId]
+    [locale, sessionId]
   );
 
+  const visibleTurns = turns.filter((t) => t.text.trim().length > 0);
+
   return (
-    <section className="panel">
-      <div className="panel-header">
-        <h2>BenchMate Tutor (Sarvam)</h2>
-        <div className="button-row">
+    <section
+      id="ai-tutor-panel"
+      className="panel ai-tutor-panel"
+      aria-label="BenchMate AI Tutor Chat"
+    >
+      {/* Prominent AI header */}
+      <div className="ai-header">
+        <div className="ai-brand">
+          <span className="ai-avatar" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
+              <path
+                d="M12 2.5L14.3 9.2L21 11.5L14.3 13.8L12 20.5L9.7 13.8L3 11.5L9.7 9.2L12 2.5Z"
+                fill="currentColor"
+              />
+            </svg>
+          </span>
+          <div>
+            <div className="ai-title-row">
+              <h2>BenchMate AI Tutor</h2>
+              <span className="ai-live-pill">AI ASSISTANT</span>
+            </div>
+            <p className="ai-subtitle">
+              Reads your live circuit evidence · Replies in English or Telugu
+            </p>
+          </div>
+        </div>
+
+        <div className="ai-controls">
           <label htmlFor="tutor-locale" className="sr-only">
             Tutor language
           </label>
           <select
             id="tutor-locale"
+            name="tutor_locale"
             value={locale}
             onChange={(e) => setLocale(e.target.value as SessionLocale)}
           >
-            <option value="en-IN">en-IN</option>
-            <option value="te-IN">te-IN</option>
+            <option value="en-IN">English (en-IN)</option>
+            <option value="te-IN">Telugu (te-IN)</option>
           </select>
+          <label htmlFor="tutor-stt-mode" className="sr-only">
+            Transcription mode
+          </label>
           <select
+            id="tutor-stt-mode"
+            name="stt_mode"
             aria-label="Transcription mode"
             value={sttMode}
             onChange={(e) => setSttMode(e.target.value as "codemix" | "transcribe")}
           >
-            <option value="codemix">codemix</option>
-            <option value="transcribe">transcribe</option>
+            <option value="codemix">Code-mix voice</option>
+            <option value="transcribe">Transcribe only</option>
           </select>
         </div>
+      </div>
+
+      {/* Capability strip */}
+      <div className="ai-model-strip">
+        <span className="ai-chip">Sarvam 105B Reasoning</span>
+        <span className="ai-chip">Saaras v4 Voice Input</span>
+        <span className="ai-chip">Bulbul v4 Speech</span>
       </div>
 
       {error && (
@@ -233,55 +301,74 @@ export function TutorPanel({
         </div>
       )}
 
-      <form className="stack-sm" onSubmit={(e) => void handleSubmitTurn(e)}>
-        <label htmlFor="tutor-input" className="muted small">
-          Ask in Telugu or English (text works without STT credits; voice clips stop at 25 s and
-          are not saved):
-        </label>
-        <textarea
-          id="tutor-input"
-          rows={3}
-          placeholder="Why is my LED not glowing?"
-          value={input}
-          onChange={(e) => {
-            setInput(e.target.value);
-            if (!e.target.value.trim()) setTranscriptMeta(null);
-          }}
-        />
-        {transcriptMeta && (
-          <p className="muted small" role="status">
-            {transcriptMeta}
-          </p>
+      {/* Spacious scrollable chat thread */}
+      <div className="ai-chat-thread" role="log" aria-live="polite" aria-label="AI conversation">
+        {visibleTurns.length === 0 ? (
+          <div className="ai-empty-state">
+            <div className="ai-empty-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="28" height="28" fill="none">
+                <path
+                  d="M12 3L14.1 9.1L20.2 11.2L14.1 13.3L12 19.4L9.9 13.3L3.8 11.2L9.9 9.1L12 3Z"
+                  fill="currentColor"
+                />
+              </svg>
+            </div>
+            <h3>Ask me anything about your circuit</h3>
+            <p className="muted small">
+              I check your actual shunt current, calibration band, and diagnostic rule — never guesses.
+              Pick a starter question below or speak in Telugu/English.
+            </p>
+            <div className="ai-starter-grid">
+              {STARTER_PROMPTS.map((chip) => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  className="ai-starter-btn"
+                  disabled={busy}
+                  onClick={() => void sendMessage(chip.text, chip.locale)}
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          visibleTurns.map((t) => (
+            <div
+              key={t.id}
+              className={`ai-bubble-row ${t.role === "user" ? "is-user" : "is-assistant"}`}
+            >
+              <div className={`ai-bubble ${t.role === "user" ? "bubble-user" : "bubble-ai"}`}>
+                <div className="ai-bubble-meta">
+                  <strong>{t.role === "user" ? "You" : "BenchMate AI"}</strong>
+                  <span className="muted">{t.language_code}</span>
+                </div>
+                <div className="ai-bubble-text">{t.text}</div>
+              </div>
+            </div>
+          ))
         )}
-        <div className="button-row">
-          <button type="submit" className="btn btn-primary btn-sm" disabled={busy || transcribing}>
-            {busy ? "Thinking…" : "Ask Tutor"}
-          </button>
-          {!recording ? (
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              disabled={transcribing || busy}
-              onClick={() => void startRecording()}
-            >
-              {transcribing ? "Transcribing…" : "Record Voice (≤25 s)"}
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={stopRecording}
-            >
-              Stop ({recordSeconds.toFixed(1)} s / {MAX_RECORD_SECONDS} s)
-            </button>
-          )}
-        </div>
-      </form>
 
+        {busy && (
+          <div className="ai-bubble-row is-assistant">
+            <div className="ai-bubble bubble-ai bubble-thinking">
+              <div className="ai-bubble-meta">
+                <strong>BenchMate AI</strong>
+              </div>
+              <div className="muted small">Reading your live measurements and thinking…</div>
+            </div>
+          </div>
+        )}
+        <div ref={messagesEndRef} />
+      </div>
+
+      {/* Latest AI metadata & voice playback bar */}
       {latestReply && (
-        <div className="tutor-reply mt-sm">
-          <div className="panel-header">
-            <span className={`diag-pill ${latestReply.fallback_used ? "diag-warning" : "diag-info"}`}>
+        <div className="ai-reply-bar">
+          <div className="ai-reply-bar-top">
+            <span
+              className={`diag-pill ${latestReply.fallback_used ? "diag-warning" : "diag-info"}`}
+            >
               {latestReply.fallback_used ? "DETERMINISTIC FALLBACK" : latestReply.model}
             </span>
             <button
@@ -290,39 +377,92 @@ export function TutorPanel({
               disabled={speechBusy || !latestReply.response_text.trim()}
               onClick={() => void handlePlaySpeech(latestReply.response_text)}
             >
-              {speechBusy ? "Generating audio…" : "Speak Response (Bulbul)"}
+              {speechBusy ? "Generating voice…" : "Listen (Bulbul Voice)"}
             </button>
           </div>
           {latestReply.fallback_used && latestReply.fallback_reason && (
             <p className="muted small">{latestReply.fallback_reason}</p>
           )}
-          <p>{latestReply.response_text}</p>
-          <p className="muted small">
-            <strong>Next Check:</strong> {latestReply.next_step} · <strong>Certainty:</strong>{" "}
-            <code>{latestReply.certainty}</code>
-          </p>
-          <p className="muted small">
-            <strong>Learning Point:</strong> {latestReply.learning_point}
-          </p>
+          <div className="ai-takeaway-row small">
+            <span>
+              <strong>Next Check:</strong> {latestReply.next_step}
+            </span>
+            <span>
+              <strong>Certainty:</strong> <code>{latestReply.certainty}</code>
+            </span>
+          </div>
           {audioUrl && <audio controls autoPlay src={audioUrl} className="tutor-audio" />}
         </div>
       )}
 
-      {turns.length > 0 && (
-        <div className="mt-sm">
-          <span className="meta-label">Session Transcript ({turns.length})</span>
-          <ul className="ack-list mt-sm">
-            {turns
-              .slice(-6)
-              .filter((t) => t.text.trim().length > 0)
-              .map((t) => (
-                <li key={t.id}>
-                  <strong>{t.role === "user" ? "You" : "BenchMate"}:</strong> {t.text}
-                </li>
-              ))}
-          </ul>
+      {/* Quick chips even after chat started */}
+      {visibleTurns.length > 0 && (
+        <div className="ai-quick-row">
+          {STARTER_PROMPTS.map((chip) => (
+            <button
+              key={chip.label}
+              type="button"
+              className="ai-quick-chip"
+              disabled={busy}
+              onClick={() => void sendMessage(chip.text, chip.locale)}
+            >
+              {chip.label}
+            </button>
+          ))}
         </div>
       )}
+
+      {/* Flagship chat composer */}
+      <form className="ai-composer" onSubmit={(e) => void handleSubmitTurn(e)}>
+        <label htmlFor="tutor-input" className="sr-only">
+          Ask BenchMate AI Tutor
+        </label>
+        <textarea
+          ref={inputRef}
+          id="tutor-input"
+          rows={3}
+          placeholder="Ask BenchMate AI in English or Telugu… (Enter to send, Shift+Enter for new line)"
+          value={input}
+          onChange={(e) => {
+            setInput(e.target.value);
+            if (!e.target.value.trim()) setTranscriptMeta(null);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              void sendMessage(input);
+            }
+          }}
+        />
+        {transcriptMeta && (
+          <p className="muted small" role="status">
+            {transcriptMeta}
+          </p>
+        )}
+        <div className="ai-composer-actions">
+          {!recording ? (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={transcribing || busy}
+              onClick={() => void startRecording()}
+            >
+              {transcribing ? "Transcribing…" : "Speak (≤25 s)"}
+            </button>
+          ) : (
+            <button type="button" className="btn btn-secondary btn-recording" onClick={stopRecording}>
+              Stop ({recordSeconds.toFixed(1)} s / {MAX_RECORD_SECONDS} s)
+            </button>
+          )}
+          <button
+            type="submit"
+            className="btn btn-primary btn-ask-ai"
+            disabled={busy || transcribing}
+          >
+            {busy ? "Thinking…" : "Ask AI Tutor"}
+          </button>
+        </div>
+      </form>
     </section>
   );
 }

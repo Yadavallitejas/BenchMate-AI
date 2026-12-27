@@ -162,6 +162,7 @@ class LabService:
                 shunt_ohms=shunt_ohms,
                 now=now,
                 client_current_discrepancy_ma=discrepancy,
+                enforce_staleness=(session.mode == "physical"),
             )
             return TelemetryIngestResponse(
                 accepted=False,
@@ -207,6 +208,7 @@ class LabService:
             shunt_ohms=shunt_ohms,
             now=now,
             client_current_discrepancy_ma=discrepancy,
+            enforce_staleness=(session.mode == "physical"),
         )
 
         # Persist diagnostic transitions (always log critical over_limit).
@@ -252,11 +254,14 @@ class LabService:
         session = self.get_session(session_id)
         shunt_ohms = self._get_shunt_ohms(session.experiment_id)
         recent_rows = self._repository.get_recent_telemetry(session_id, limit=DEFAULT_ROLLING_WINDOW_SIZE)
+        # Physical sessions enforce the strict 2-second live-stream staleness timeout.
+        # Simulation sessions emit discrete bursts, so they evaluate the latest simulated burst directly.
         return evaluate_diagnosis(
             self._to_diagnostic_samples(recent_rows),
             calibration=session.calibration,
             shunt_ohms=shunt_ohms,
             now=now,
+            enforce_staleness=(session.mode == "physical"),
         )
 
     def calibrate_session(self, session_id: UUID, payload: CalibrateRequest) -> CalibrationRecord:

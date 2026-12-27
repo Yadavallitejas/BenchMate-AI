@@ -45,25 +45,25 @@ export function GuidedStepper({
   if (!step1Done) {
     nextTitle = isSim ? "Start with Step 1" : "Start with Step 1: Connect your ESP32";
     nextAction = isSim
-      ? "Click '1. Run Healthy LED (20 samples)' inside the Virtual Simulator card below."
-      : "Click 'Connect ESP32' on the Live Instrument Panel (or open the Device Connection tab) and pick your USB port.";
+      ? "Click 'Measure Circuit (20 Samples)' directly below the 3D breadboard."
+      : "Click 'Connect ESP32' on the Live Measurements card (or open Connect Device) and pick your USB port.";
   } else if (!step2Done) {
     nextTitle = `Step 2: Collect LED-ON readings (${onSampleCount} / ${calRequired})`;
     nextAction = isSim
-      ? "Click '1. Run Healthy LED (20 samples)' to gather enough samples for a baseline."
+      ? "Click 'Measure Circuit (20 Samples)' to gather enough samples for a baseline."
       : "Click 'Run LED Test (Propose ON)', then click 'Confirm & Send' on the blue card that appears.";
   } else if (!step3Done) {
     nextTitle = "Step 3: Save your healthy baseline";
-    nextAction = "Click 'Calibrate Healthy Baseline' on the left column to lock in your normal current range.";
+    nextAction = "Click 'Calibrate Healthy Baseline' below to lock in your normal current range.";
   } else if (!step4Done) {
     nextTitle = "Step 4: Test a broken connection (open path)";
     nextAction = isSim
-      ? "Click '2. Simulate Broken Wire (Open Path)' below to see BenchMate detect low current."
+      ? "Click 'Unplug 1 Wire' (or 'Flip LED') on the breadboard, then click 'Test Fault Reading (20 Samples)'."
       : "Click 'Turn LED OFF' → Confirm. With output OFF, unplug one jumper (keep the 470 Ω resistor!), then run LED Test (ON) again.";
   } else if (!step5Done) {
     nextTitle = "Step 5: Restore the circuit and verify recovery";
     nextAction = isSim
-      ? "Click '3. Fix Wire & Check Recovery' below to watch current return to normal."
+      ? "Reconnect the wire (or click 'Reset Wiring'), then click 'Measure Circuit (20 Samples)' to watch current return to normal."
       : "Turn LED output OFF, reconnect the jumper, turn LED Test (ON) back on, and check that the rule turns green (LED_PATH_OK).";
   } else {
     nextTitle = "Experiment Complete!";

@@ -82,6 +82,36 @@ def test_simulator_full_cycle_and_report_labelling(tmp_path: Path) -> None:
         assert report["sample_count"] == 30
 
 
+def test_simulation_burst_does_not_go_stale_after_2s_while_physical_does(tmp_path: Path) -> None:
+    from datetime import datetime, timedelta, timezone
+    from uuid import UUID
+
+    db_file = tmp_path / "test_sim_stale.db"
+    settings = Settings(database_url=f"sqlite:///{db_file.as_posix()}")
+    app = create_app(settings)
+    with TestClient(app) as client:
+        sim_id = _create_session(client, "simulation")
+        phys_id = _create_session(client, "physical")
+        service = app.state.lab_service
+        old_time = datetime.now(timezone.utc) - timedelta(seconds=10)
+
+        sim_frame = build_simulated_frame(
+            scenario_id="healthy_led_path", sequence=1, step_index=0, led_output=True
+        )
+        service.ingest_telemetry(UUID(sim_id), sim_frame, observed_at=old_time)
+        sim_diag = client.get(f"/api/v1/sessions/{sim_id}/diagnosis").json()
+        assert sim_diag["state"] != "stale"
+        assert sim_diag["rule_code"] == "CALIBRATING"
+
+        phys_frame = sim_frame.model_copy(
+            update={"source": "physical", "device_id": "benchmate-esp32-01"}
+        )
+        service.ingest_telemetry(UUID(phys_id), phys_frame, observed_at=old_time)
+        phys_diag = client.get(f"/api/v1/sessions/{phys_id}/diagnosis").json()
+        assert phys_diag["state"] == "stale"
+        assert phys_diag["rule_code"] == "TELEMETRY_STALE"
+
+
 def test_source_and_device_id_locking_prevents_cross_contamination(tmp_path: Path) -> None:
     with _make_client(tmp_path) as client:
         phys_id = _create_session(client, "physical")

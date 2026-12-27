@@ -153,7 +153,11 @@ export function App() {
     return () => window.clearInterval(id);
   }, []);
 
-  const isTelemetryStale = lastValidAtMs === null || nowMs - lastValidAtMs > STALE_THRESHOLD_MS;
+  // Physical sessions enforce strict 2 s live-stream staleness.
+  // Simulation sessions emit discrete bursts, so keep the latest burst readable without fake USB-disconnect warnings.
+  const isTelemetryStale =
+    activeSession?.mode === "physical" &&
+    (lastValidAtMs === null || nowMs - lastValidAtMs > STALE_THRESHOLD_MS);
 
   const refreshSessionArtifacts = useCallback(async (sessionId: string) => {
     try {
@@ -649,10 +653,10 @@ export function App() {
   }, [activeSession]);
 
   useEffect(() => {
-    if ((view === "report" || view === "workspace") && activeSession && backendState === "online") {
+    if (view === "report" && activeSession && backendState === "online") {
       void loadReport();
     }
-  }, [view, activeSession, backendState, loadReport]);
+  }, [view, activeSession?.id, backendState, loadReport]);
 
   const activeExperiment =
     experiments.find((exp) => exp.id === activeSession?.experiment_id) ?? experiments[0] ?? null;
@@ -687,6 +691,22 @@ export function App() {
 
         <div className="status-cluster">
           <ModeBadge mode={activeSession?.mode ?? null} />
+          {activeSession && (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm no-print"
+              onClick={() => {
+                navigate("workspace");
+                window.setTimeout(() => {
+                  const el = document.getElementById("ai-tutor-panel");
+                  el?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  document.getElementById("tutor-input")?.focus();
+                }, 60);
+              }}
+            >
+              Ask AI Tutor
+            </button>
+          )}
           {activeSession && (
             <button
               type="button"
@@ -820,14 +840,14 @@ export function App() {
                 </p>
                 <ol className="safety-list small muted">
                   <li>Pick <strong>Open Virtual Simulator</strong> (no hardware needed) or <strong>Start Physical Lab</strong> (with ESP32).</li>
-                  <li>Follow the 5-step guide at the top of the Workspace — it highlights what to click next.</li>
+                  <li>Follow the 5-step guide at the top of <strong>Lab Workbench</strong> — it highlights what to click next.</li>
                   <li>Ask the Tutor in Telugu/English and open the <strong>Report</strong> tab for your proof.</li>
                 </ol>
               </div>
               <div className="meta-box">
                 <div>
                   <span className="meta-label">Backend Database</span>
-                  <span className="meta-value">{health?.database ?? "unknown"}</span>
+                  <span className="meta-value">{health?.database ? health.database.toUpperCase() : "Unknown"}</span>
                 </div>
                 <div>
                   <span className="meta-label">Sarvam API (Backend)</span>
@@ -878,7 +898,7 @@ export function App() {
                       <dl className="spec-strip">
                         <div>
                           <dt>Board Profile</dt>
-                          <dd>{experiment.definition.default_board_profile}</dd>
+                          <dd className="nowrap">{experiment.definition.default_board_profile}</dd>
                         </div>
                         <div>
                           <dt>Series Limiter</dt>
@@ -1200,7 +1220,7 @@ export function App() {
                         </div>
                       </div>
 
-                      {isTelemetryStale && (
+                      {activeSession.mode === "physical" && isTelemetryStale && latestFrame !== null && (
                         <div className="stale-warning" role="status">
                           Telemetry is stale (&gt; 2 s without a valid advancing frame). Cached
                           values are hidden from live status.
@@ -1280,7 +1300,11 @@ export function App() {
                         </select>
                       </div>
                       <p className="small tabular mt-sm">
-                        ON samples recorded: <strong>{onSampleCount}</strong> / {calRequired}
+                        {onSampleCount >= calRequired ? (
+                          <>ON samples recorded: <strong>{onSampleCount}</strong> (min {calRequired} met)</>
+                        ) : (
+                          <>ON samples recorded: <strong>{onSampleCount}</strong> / {calRequired}</>
+                        )}
                       </p>
                       <button
                         type="button"

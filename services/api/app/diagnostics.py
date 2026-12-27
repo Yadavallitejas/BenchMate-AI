@@ -120,6 +120,7 @@ def evaluate_diagnosis(
     rolling_window_size: int = DEFAULT_ROLLING_WINDOW_SIZE,
     now: datetime | None = None,
     client_current_discrepancy_ma: float | None = None,
+    enforce_staleness: bool = True,
 ) -> DiagnosticResult:
     """Deterministic rule engine over a stable rolling window of validated samples."""
     evaluated_at = now or datetime.now(timezone.utc)
@@ -138,7 +139,7 @@ def evaluate_diagnosis(
 
     latest = recent_samples[-1]
     age_seconds = max(0.0, (evaluated_at - latest.observed_at).total_seconds())
-    if age_seconds > stale_after_seconds:
+    if enforce_staleness and age_seconds > stale_after_seconds:
         return DiagnosticResult(
             state="stale",
             rule_code="TELEMETRY_STALE",

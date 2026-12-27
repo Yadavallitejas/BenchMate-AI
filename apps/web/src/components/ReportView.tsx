@@ -15,6 +15,12 @@ function formatDateTime(iso: string | null | undefined): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
 }
 
+function formatTimeOnly(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleTimeString();
+}
+
 export function ReportView({
   session,
   report,
@@ -94,14 +100,14 @@ export function ReportView({
           <div className="state-box">Loading persisted report from backend…</div>
         ) : (
           <>
-            <dl className="spec-strip wide">
+            <dl className="report-meta-strip">
               <div>
                 <dt>Data Source</dt>
                 <dd>{report.data_source_label}</dd>
               </div>
-              <div>
+              <div className="span-uuid">
                 <dt>Session UUID</dt>
-                <dd>{report.session.id}</dd>
+                <dd className="nowrap">{report.session.id}</dd>
               </div>
               <div>
                 <dt>Persisted Samples</dt>
@@ -109,11 +115,11 @@ export function ReportView({
               </div>
               <div>
                 <dt>Started</dt>
-                <dd>{formatDateTime(report.session.started_at)}</dd>
+                <dd className="nowrap">{formatDateTime(report.session.started_at)}</dd>
               </div>
             </dl>
 
-            <div className="grid-2 mt-md">
+            <div className="report-kpi-grid mt-md">
               <div className="readout-cell">
                 <span className="readout-label">Calibration Baseline</span>
                 <span className="readout-value tabular">
@@ -185,8 +191,8 @@ export function ReportView({
                     <tr>
                       <th>Rule</th>
                       <th>State</th>
-                      <th>Median mA</th>
-                      <th>Time</th>
+                      <th className="nowrap">Median mA</th>
+                      <th className="nowrap">Time</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -194,12 +200,14 @@ export function ReportView({
                       <tr key={`${ev.created_at}-${idx}`}>
                         <td><code>{ev.rule_code}</code></td>
                         <td>{ev.state}</td>
-                        <td className="tabular">
+                        <td className="tabular nowrap">
                           {typeof ev.evidence.median_current_ma === "number"
                             ? ev.evidence.median_current_ma.toFixed(2)
                             : "—"}
                         </td>
-                        <td className="small muted">{formatDateTime(ev.created_at)}</td>
+                        <td className="small muted nowrap" title={formatDateTime(ev.created_at)}>
+                          {formatTimeOnly(ev.created_at)}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

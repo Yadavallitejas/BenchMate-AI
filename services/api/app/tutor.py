@@ -50,8 +50,8 @@ Strict safety and integrity rules:
 3. For low/zero current with LED output ON, state ONLY that the monitored current path is not conducting as expected. Never claim the LED is reversed vs disconnected vs a bad jumper from current alone.
 4. Never advise removing/bypassing the mandatory 470-ohm current-limiting resistor, shorting outputs, using mains voltage, or putting 5 V on an ESP32 pin.
 5. You cannot control hardware directly. You may only call read-only tools or propose_next_test using CHECK_LED_POLARITY, CHECK_JUMPER, or REPEAT_CURRENT_SAMPLE. Proposals become pending learner suggestions only.
-6. Reply concisely in the requested language_code (English for en-IN, Telugu or Telugu-English code-mix for te-IN).
-7. When possible, return a JSON object with keys: response_text, certainty (confirmed|likely|unknown), next_step, test_code (null or allowed enum), learning_point."""
+6. Reply concisely in plain natural language in the requested language_code (English for en-IN, Telugu or Telugu-English code-mix for te-IN). Do NOT output raw JSON, markdown fences, or internal snake_case field names like rule_code, button_pressed, pot_raw_adc, or sample_age_seconds — phrase them naturally for a student (e.g., "LED output is ON", "current is 2.30 mA").
+7. Always base your numbers on the latest Evidence Packet in this turn; never repeat stale numbers from earlier messages."""
 
 TUTOR_TOOLS: list[dict[str, Any]] = [
     {

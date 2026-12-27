@@ -88,11 +88,11 @@ export function ChallengeView({
           <h3>Step 1 — Baseline &amp; Safe Fault Setup</h3>
           {!calibration ? (
             <div className="stale-warning">
-              No calibrated baseline saved yet. Capture at least 20 healthy LED-ON samples in the
-              Experiment Workspace before starting the fault challenge.
+              No calibrated baseline saved yet. Capture at least 20 healthy LED-ON samples in{" "}
+              <strong>Lab Workbench</strong> before starting the fault challenge.
               <div className="mt-sm">
                 <button type="button" className="btn btn-secondary btn-sm" onClick={onGoWorkspace}>
-                  Open Workspace to Calibrate
+                  Open Lab Workbench to Calibrate
                 </button>
               </div>
             </div>
@@ -108,7 +108,7 @@ export function ChallengeView({
           )}
 
           <ol className="safety-list">
-            <li>Turn LED output <strong>OFF</strong> in the Experiment Workspace.</li>
+            <li>Turn LED output <strong>OFF</strong> in <strong>Lab Workbench</strong>.</li>
             <li>Remove one jumper in the LED path to create a safe open circuit (keep the 470 Ω resistor installed).</li>
             <li>Propose &amp; confirm a short <strong>LED Test (ON)</strong> and observe the evidence below.</li>
             <li>With output <strong>OFF</strong>, inspect and restore the path, turn output <strong>ON</strong>, then verify recovery.</li>

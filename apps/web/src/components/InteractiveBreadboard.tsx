@@ -28,31 +28,31 @@ interface InteractiveBreadboardProps {
 }
 
 const VIEW_W = 980;
-const VIEW_H = 445;
+const VIEW_H = 496;
 
-// Breadboard geometry constants (clean 28px pitch)
+// Breadboard geometry constants (clean non-overlapping vertical pitch)
 const BB_X = 338;
-const BB_Y = 48;
+const BB_Y = 44;
 const BB_W = 608;
-const BB_H = 344;
+const BB_H = 404;
 const COL_START_X = BB_X + 60;
 const COL_STEP = 31;
 
-const RAIL_TOP_PLUS_Y = BB_Y + 26;
-const RAIL_TOP_MINUS_Y = BB_Y + 50;
+const RAIL_TOP_PLUS_Y = BB_Y + 24;
+const RAIL_TOP_MINUS_Y = BB_Y + 46;
 const TOP_ROW_START_Y = BB_Y + 92;
-const ROW_STEP = 23;
-const BOT_ROW_START_Y = BB_Y + 228;
-const RAIL_BOT_PLUS_Y = BB_Y + 306;
-const RAIL_BOT_MINUS_Y = BB_Y + 328;
+const ROW_STEP = 22;
+const BOT_ROW_START_Y = BB_Y + 232;
+const RAIL_BOT_PLUS_Y = BB_Y + 358;
+const RAIL_BOT_MINUS_Y = BB_Y + 380;
 
-// ESP32 pin header coordinates (right edge of DevKit PCB)
+// ESP32 pin header coordinates (right edge of DevKit PCB, vertically centered)
 const ESP_X = 32;
-const ESP_Y = 58;
+const ESP_Y = 84;
 const ESP_W = 228;
 const ESP_H = 324;
 const ESP_PIN_X = ESP_X + ESP_W - 14;
-const ESP_PIN_YS = [108, 152, 196, 240, 284, 328];
+const ESP_PIN_YS = [134, 178, 222, 266, 310, 354];
 
 function getPinCoords(pinId: string): { x: number; y: number } | null {
   const espIdx = ESP32_PINS.findIndex((p) => p.id === pinId);
@@ -103,8 +103,16 @@ function findNearestHole(svgX: number, svgY: number, maxDist = 26): string | nul
 }
 
 function buildWirePath(a: { x: number; y: number }, b: { x: number; y: number }, indexSeed = 0): string {
+  // Route ESP32-to-breadboard wires gracefully above the top edge so column numbers stay readable.
+  const crossesGap = (a.x < BB_X && b.x >= BB_X) || (b.x < BB_X && a.x >= BB_X);
+  if (crossesGap) {
+    const channelY = Math.min(BB_Y - 12 - (indexSeed % 3) * 10, a.y - 16, b.y - 16);
+    const c1x = a.x + (b.x - a.x) * 0.16;
+    const c2x = b.x - (b.x - a.x) * 0.16;
+    return `M ${a.x} ${a.y} C ${c1x} ${channelY}, ${c2x} ${channelY}, ${b.x} ${b.y}`;
+  }
   const dx = Math.abs(b.x - a.x);
-  const arcLift = Math.min(82, Math.max(30, dx * 0.24)) + (indexSeed % 3) * 8;
+  const arcLift = Math.min(62, Math.max(24, dx * 0.22)) + (indexSeed % 3) * 6;
   const midY = Math.min(a.y, b.y) - arcLift * 0.55;
   const c1x = a.x + (b.x - a.x) * 0.22;
   const c2x = b.x - (b.x - a.x) * 0.22;
@@ -756,17 +764,17 @@ export function InteractiveBreadboard({
             {/* Power rail color lines */}
             <line x1={COL_START_X - 10} y1={RAIL_TOP_PLUS_Y - 12} x2={COL_START_X + (BREADBOARD_COLS - 1) * COL_STEP + 10} y2={RAIL_TOP_PLUS_Y - 12} stroke="#ef4444" strokeWidth="2.2" strokeLinecap="round" />
             <line x1={COL_START_X - 10} y1={RAIL_TOP_MINUS_Y + 12} x2={COL_START_X + (BREADBOARD_COLS - 1) * COL_STEP + 10} y2={RAIL_TOP_MINUS_Y + 12} stroke="#3b82f6" strokeWidth="2.2" strokeLinecap="round" />
-            <line x1={COL_START_X - 10} y1={RAIL_BOT_PLUS_Y - 11} x2={COL_START_X + (BREADBOARD_COLS - 1) * COL_STEP + 10} y2={RAIL_BOT_PLUS_Y - 11} stroke="#ef4444" strokeWidth="2.2" strokeLinecap="round" />
-            <line x1={COL_START_X - 10} y1={RAIL_BOT_MINUS_Y + 11} x2={COL_START_X + (BREADBOARD_COLS - 1) * COL_STEP + 10} y2={RAIL_BOT_MINUS_Y + 11} stroke="#3b82f6" strokeWidth="2.2" strokeLinecap="round" />
-            <text x={BB_X + 26} y={RAIL_TOP_PLUS_Y + 4} fontSize="13" fontWeight="700" fill="#dc2626">+</text>
-            <text x={BB_X + 26} y={RAIL_TOP_MINUS_Y + 4} fontSize="13" fontWeight="700" fill="#2563eb">−</text>
-            <text x={BB_X + 26} y={RAIL_BOT_PLUS_Y + 4} fontSize="13" fontWeight="700" fill="#dc2626">+</text>
-            <text x={BB_X + 26} y={RAIL_BOT_MINUS_Y + 4} fontSize="13" fontWeight="700" fill="#2563eb">−</text>
+            <line x1={COL_START_X - 10} y1={RAIL_BOT_PLUS_Y - 12} x2={COL_START_X + (BREADBOARD_COLS - 1) * COL_STEP + 10} y2={RAIL_BOT_PLUS_Y - 12} stroke="#ef4444" strokeWidth="2.2" strokeLinecap="round" />
+            <line x1={COL_START_X - 10} y1={RAIL_BOT_MINUS_Y + 12} x2={COL_START_X + (BREADBOARD_COLS - 1) * COL_STEP + 10} y2={RAIL_BOT_MINUS_Y + 12} stroke="#3b82f6" strokeWidth="2.2" strokeLinecap="round" />
+            <text x={BB_X + 26} y={RAIL_TOP_PLUS_Y + 4} textAnchor="middle" fontSize="13" fontWeight="700" fill="#dc2626">+</text>
+            <text x={BB_X + 26} y={RAIL_TOP_MINUS_Y + 4} textAnchor="middle" fontSize="13" fontWeight="700" fill="#2563eb">−</text>
+            <text x={BB_X + 26} y={RAIL_BOT_PLUS_Y + 4} textAnchor="middle" fontSize="13" fontWeight="700" fill="#dc2626">+</text>
+            <text x={BB_X + 26} y={RAIL_BOT_MINUS_Y + 4} textAnchor="middle" fontSize="13" fontWeight="700" fill="#2563eb">−</text>
 
             {/* Recessed center DIP ravine */}
-            <rect x={BB_X + 18} y={BB_Y + 196} width={BB_W - 36} height="16" rx="3" fill="#e2e0d8" stroke="#d5d3ca" strokeWidth="0.9" />
+            <rect x={BB_X + 18} y={BB_Y + 198} width={BB_W - 36} height="16" rx="3" fill="#e2e0d8" stroke="#d5d3ca" strokeWidth="0.9" />
 
-            {/* Column numbers */}
+            {/* Column numbers (above top row a) */}
             {Array.from({ length: BREADBOARD_COLS }, (_, i) => {
               const col = i + 1;
               const cx = COL_START_X + i * COL_STEP;
@@ -774,11 +782,11 @@ export function InteractiveBreadboard({
                 <text
                   key={`cn-${col}`}
                   x={cx}
-                  y={BB_Y + 76}
+                  y={BB_Y + 75}
                   textAnchor="middle"
                   fontSize="9.5"
                   fontWeight="700"
-                  fill="#64748b"
+                  fill="#475569"
                   fontFamily="ui-monospace, monospace"
                 >
                   {col}
@@ -958,9 +966,9 @@ export function InteractiveBreadboard({
               disabled={busy || evaluation.status === "safety_blocked"}
               onClick={() => onMeasureCircuit(evaluation.recommendedScenario, 20, true)}
             >
-              {evaluation.status === "healthy"
-                ? "Measure Circuit (20 Samples)"
-                : "Test Fault Reading (20 Samples)"}
+              {evaluation.status === "open"
+                ? "Test Fault Reading (20 Samples)"
+                : "Measure Circuit (20 Samples)"}
             </button>
             <button
               type="button"

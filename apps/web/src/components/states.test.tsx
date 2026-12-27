@@ -11,6 +11,7 @@ import { InteractiveBreadboard } from "./InteractiveBreadboard";
 import { ModeBadge } from "./ModeBadge";
 import { ReportView } from "./ReportView";
 import { SimulatorPanel } from "./SimulatorPanel";
+import { TutorPanel } from "./TutorPanel";
 import { createHealthyStarterState } from "../simulation/breadboardCircuit";
 
 const SAMPLE_SESSION: SessionResponse = {
@@ -272,7 +273,7 @@ test("GuidedStepper gives plain-English next-click prompts and marks completion"
       onOpenReport={noop}
     />
   );
-  assert.match(start, /1\. Run Healthy LED/);
+  assert.match(start, /Measure Circuit \(20 Samples\)/);
 
   const done = renderToStaticMarkup(
     <GuidedStepper
@@ -303,14 +304,14 @@ test("CurrentChart shows empty state, real plotted points, healthy band, and sta
         { sequence: 2, currentMa: 0.02, senseMv: 2, ledOutput: true, timeLabel: "10:00:01" },
       ]}
       calibration={SAMPLE_CAL}
-      mode="simulation"
+      mode="physical"
       isStale={true}
     />
   );
   assert.match(populated, /Calibrated Healthy Band/);
   assert.match(populated, /Sample Sequence \(#1 → #2\)/);
   assert.match(populated, /older than 2 s/);
-  assert.match(populated, /SIMULATION/);
+  assert.match(populated, /PHYSICAL/);
 });
 
 test("InteractiveBreadboard renders ESP32, 470 ohm, LED, 100 ohm, and interactive controls in simulation", () => {
@@ -343,4 +344,17 @@ test("InteractiveBreadboard renders ESP32, 470 ohm, LED, 100 ohm, and interactiv
   );
   assert.match(physHtml, /ESP32-WROOM-32 Wiring Guide/);
   assert.doesNotMatch(physHtml, /Clear Wires/);
+});
+
+test("TutorPanel renders prominent AI chat branding, starter prompts, and controls", () => {
+  const noop = () => undefined;
+  const html = renderToStaticMarkup(
+    <TutorPanel sessionId={SAMPLE_SESSION.id} defaultLocale="en-IN" onPendingTestCreated={noop} />
+  );
+  assert.match(html, /BenchMate AI Tutor/);
+  assert.match(html, /AI ASSISTANT/);
+  assert.match(html, /Sarvam 105B Reasoning/);
+  assert.match(html, /Why isn&#x27;t my LED glowing\?|Why isn't my LED glowing\?/);
+  assert.match(html, /Ask AI Tutor/);
+  assert.match(html, /Speak \(≤25 s\)/);
 });

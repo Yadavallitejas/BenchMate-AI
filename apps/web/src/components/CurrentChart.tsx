@@ -30,7 +30,7 @@ const PLOT_H = CHART_H - PAD_T - PAD_B;
  * Never animates fake waves or invents readings.
  */
 export function CurrentChart({ samples, calibration, mode, isStale }: CurrentChartProps) {
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [hoveredSeq, setHoveredSeq] = useState<number | null>(null);
 
   const maxSample = samples.reduce((acc, s) => Math.max(acc, s.currentMa), 0);
   const bandTop = calibration?.band_high_ma ?? 0;
@@ -56,7 +56,7 @@ export function CurrentChart({ samples, calibration, mode, isStale }: CurrentCha
           .join(" ")
       : "";
 
-  const hovered = hoveredIdx !== null ? samples[hoveredIdx] ?? null : null;
+  const hovered = hoveredSeq !== null ? samples.find((s) => s.sequence === hoveredSeq) ?? null : null;
 
   return (
     <section className="panel chart-panel" aria-label="Measured LED Current Chart">
@@ -91,7 +91,7 @@ export function CurrentChart({ samples, calibration, mode, isStale }: CurrentCha
         </div>
       ) : (
         <div className="chart-wrap">
-          {isStale && (
+          {mode === "physical" && isStale && (
             <div className="stale-warning chart-stale" role="status">
               Last plotted sample is older than 2 s (not live).
             </div>
@@ -101,6 +101,7 @@ export function CurrentChart({ samples, calibration, mode, isStale }: CurrentCha
             className="chart-svg"
             role="img"
             aria-label={`Line chart showing ${samples.length} measured current samples in milliamps`}
+            onMouseLeave={() => setHoveredSeq(null)}
           >
             {/* Horizontal grid & Y-axis labels */}
             {yTicks.map((t) => {
@@ -224,7 +225,7 @@ export function CurrentChart({ samples, calibration, mode, isStale }: CurrentCha
             {samples.map((s, i) => {
               const cx = xToPx(i);
               const cy = yToPx(s.currentMa);
-              const isHot = hoveredIdx === i;
+              const isHot = hoveredSeq === s.sequence;
               const color =
                 s.currentMa >= overLimit
                   ? "#dc2626"
@@ -238,8 +239,8 @@ export function CurrentChart({ samples, calibration, mode, isStale }: CurrentCha
               return (
                 <g
                   key={`pt-${s.sequence}-${i}`}
-                  onMouseEnter={() => setHoveredIdx(i)}
-                  onMouseLeave={() => setHoveredIdx(null)}
+                  onMouseEnter={() => setHoveredSeq(s.sequence)}
+                  onMouseLeave={() => setHoveredSeq((cur) => (cur === s.sequence ? null : cur))}
                 >
                   <circle cx={cx} cy={cy} r={isHot ? 7 : 4.2} fill={color} stroke="#ffffff" strokeWidth="1.6" />
                   <circle cx={cx} cy={cy} r="12" fill="transparent" />
