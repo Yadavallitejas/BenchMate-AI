@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: benchmate-api
+    runtime: python
+    plan: free
+    region: singapore
+    rootDir: services/api
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: DATABASE_URL
+        value: sqlite:////tmp/benchmate.db
+      - key: SARVAM_STT_MODEL
+        value: saaras:v4
+      - key: SARVAM_CHAT_MODEL
+        value: sarvam-105b
+      - key: SARVAM_TTS_MODEL
+        value: bulbul:v4-flash
+      - key: SARVAM_TTS_SPEAKER_TE
+        value: kavitha_te_conversation
+      - key: SARVAM_TTS_SPEAKER_EN
+        value: aparna_en_edtech
+      - key: SARVAM_API_KEY
+        sync: false
+      - key: FRONTEND_ORIGIN
+        sync: false
