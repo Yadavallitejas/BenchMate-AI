@@ -2,76 +2,58 @@
 
 **Build it. Break it. Understand it.**
 
-BenchMate AI is a multilingual, ESP32-connected engineering lab tutor for the **Sarvam Year-End Hackathon** (track: **Learn a New Skill**). A student connects an ESP32 over USB, asks a question in Telugu or English, receives a diagnosis grounded in actual measured current, performs a safe learner-approved action, and verifies the fix using new ESP32 telemetry.
+BenchMate AI is a multilingual, ESP32-connected practical electronics laboratory tutor built for the **Sarvam Year-End Hackathon (25–30 December 2026)**.
 
-Unlike a generic chatbot, BenchMate uses measured evidence and learner-approved diagnostic steps to teach practical electronics:
+- **Hackathon track:** Learn a New Skill
+- **Participation:** Solo
+- **Languages:** Telugu (`te-IN`) and English (`en-IN`), including Telugu-English code-mix voice input
+- **Sarvam products integrated (backend-only):**
+  - **Saaras v4** (`saaras:v4`) — speech-to-text (`POST https://api.sarvam.ai/speech-to-text`)
+  - **Sarvam 105B** (`sarvam-105b`) — reasoning/tutoring (`POST https://api.sarvam.ai/v2/chat/completions`, V2)
+  - **Bulbul v4 Flash** (`bulbul:v4-flash`) — text-to-speech (`POST https://api.sarvam.ai/text-to-speech`)
 
-- **Measure:** live current estimate from a 100 Ω low-side shunt on the ESP32 ADC.
-- **Reason:** deterministic diagnostic rules compute pass/warning/critical/unknown — the LLM never invents sensor values.
-- **Test:** the tutor may propose a safe test; the learner must explicitly confirm before any hardware command runs.
-- **Verify:** fresh telemetry confirms whether the repair restored current to the calibrated healthy band.
-- **Speak:** Telugu and English voice input/output via Sarvam APIs, all called from the backend only.
+---
 
-## Repository layout
+## Problem, Solution & Innovation
 
-```
-benchmate-ai/
-  README.md                 # this file
-  AGENTS.md                 # coding-agent instructions (follow this when implementing)
-  MASTER_SPEC.md            # full product spec, PRD and engineering requirements
-  .env.example              # placeholder-only backend configuration (copy to .env locally)
-  .gitignore                # secrets, recordings, databases and build artifacts ignored
-  assets/                   # system-architecture and hardware-wiring diagrams
-  docs/
-    SETUP_WINDOWS.md        # PowerShell setup for backend + frontend (Phase 1)
-    HARDWARE_CHECKLIST.md   # wiring, safety, calibration and physical acceptance checks
-    DEMO_SCRIPT.md          # 90-second judge demonstration plan
-  apps/web/                 # React + TypeScript + Vite frontend
-  services/api/             # Python + FastAPI + Pydantic backend (SQLite)
-  firmware/esp32/           # ESP32 Arduino firmware; JSONL telemetry over USB serial
-    board_pins.h            # default pin map: classic ESP32-WROOM-32 DevKit V1 only
-    benchmate_esp32.ino     # starter sketch (not yet physically validated)
-  schemas/telemetry.schema.json   # shared telemetry contract (physical and simulation)
-```
+- **Problem:** Beginners can watch electronics tutorials but get stuck when a real breadboard circuit fails. Generic chatbots guess causes without live electrical evidence and cannot verify whether a fix worked.
+- **Solution:** BenchMate reads measured shunt voltage from an ESP32 (or a clearly labelled deterministic virtual simulator), computes current deterministically (`I_mA = sense_mV / 100`), explains evidence and uncertainty via Sarvam 105B in Telugu or English, proposes safe allow-listed checks requiring explicit learner confirmation, and verifies recovery with fresh readings.
+- **Innovation:** Closed-loop practical learning — **measure → diagnose deterministically → explain cautiously → learner-approved action → verify recovery** — with strict separation between `PHYSICAL DEVICE` and `SIMULATION` data sources.
 
-## What is built today (Phase 1 skeleton)
+---
 
-The repository currently contains a **phase-1 skeleton**, not a complete runnable lab:
+## Safety & Architecture Guarantees
 
-- **Backend (`services/api`)**: FastAPI app with `GET /api/v1/health`, `GET /api/v1/experiments`, `POST /api/v1/sessions`, `GET /api/v1/sessions/{id}` backed by SQLite. Health reports whether `SARVAM_API_KEY` is configured without leaking the value. Unit tests pass (`pytest`).
-- **Frontend (`apps/web`)**: React + TypeScript + Vite shell with Lab Home, Device Connection, Experiment Workspace and Report views, a persistent mode badge, experiment cards and backend health status.
-- **Firmware (`firmware/esp32`)**: starter ESP32 sketch emitting JSON Lines telemetry at 115200 baud with `ping` and `set_led` command allow-list. It has **not** been compiled or physically validated in this handoff.
-- **Contract**: `schemas/telemetry.schema.json` defines the shared `TelemetryV1` schema with a mandatory `source` field (`physical` | `simulation`).
+- Backend owns `SARVAM_API_KEY` (never placed in `VITE_*` variables, frontend bundles, localStorage, or Git).
+- Raw voice recordings are processed strictly in memory and never persisted to disk or SQLite.
+- Deterministic Python rules ([diagnostics.py](services/api/app/diagnostics.py)) — never the LLM — compute current and decide pass/warning/critical/unknown states.
+- Near-zero current reports only that the monitored path is not conducting as expected; it never overclaims reversed LED vs disconnected jumper from current alone.
+- Mandatory **470 Ω** series current-limiting resistor and **3.3 V** logic only. Firmware boots LED OFF, enforces a 10 s auto-off timer, and accepts only `ping` and `set_led`.
+- Simulator sessions emit `source="simulation"` with `device_id="sim-benchmate-virtual-01"`, lock out physical device IDs/USB ports, and display a persistent `SIMULATION MODE` banner on every screen and report.
 
-**Not yet implemented:** Web Serial device connection, telemetry ingestion, diagnostic engine, calibration, Saaras v4 transcription, Sarvam 105B tutoring, Bulbul v4 Flash TTS, simulator adapter, and end-to-end hardware validation. Implement in vertical, testable slices following `AGENTS.md` and `MASTER_SPEC.md`. Record only results you actually obtain; never claim physical hardware was tested unless a real device test was performed.
+---
 
-## Hackathon summary
+## Clean-Clone Setup (Windows PowerShell)
 
-| Item | Value |
-|---|---|
-| Event | Sarvam Year-End Hackathon (25–30 December 2026) |
-| Track | **Learn a New Skill** (submit under this track only) |
-| Participation | Solo |
-| Sarvam products | Saaras v4 (STT), Sarvam 105B (chat/tutoring), Bulbul v4 Flash (TTS) |
-| Main experiment | LED current-path investigation |
-| Languages | Telugu (`te-IN`) and English (`en-IN`) |
+### Prerequisites
 
-## Quick start — backend and frontend (Phase 1)
+- **Python 3.12** (verified locally: `3.12.10`)
+- **Node.js & npm** (verified locally: Node `26.13.0`, npm `11.20.0`)
+- **Google Chrome or Microsoft Edge desktop** (required for Web Serial USB connection)
+- Optional for hardware: **Arduino IDE** + Espressif ESP32 board package + **ArduinoJson 6.x**
 
-Prerequisites: Python 3.12+, Node.js + npm, Chrome or Edge (Web Serial required from the next phase).
-
-### 1. Configure the backend (secret stays server-side)
+### 1. Configure environment (backend-only secret)
 
 ```powershell
-# From the repository root
 Copy-Item .env.example .env
 ```
 
-Edit `.env` locally and add your real `SARVAM_API_KEY`. **Never commit `.env`** — it is gitignored. `.env.example` is placeholder-only and is the only environment file safe to publish.
+Edit `.env` locally (never commit it) and set:
+- `SARVAM_API_KEY` — your Sarvam subscription key
+- `SARVAM_TTS_SPEAKER_TE` — valid Bulbul v4 Telugu persona ID (e.g. `kavitha_te_conversation`, verified on `docs.sarvam.ai`)
+- `SARVAM_TTS_SPEAKER_EN` — valid Bulbul v4 English persona ID (e.g. `aparna_en_edtech`, verified on `docs.sarvam.ai`)
 
-Do not put `SARVAM_API_KEY` in any `VITE_*` variable, frontend bundle, `localStorage` or source control.
-
-### 2. Run the backend
+### 2. Install & start Backend (`services/api`)
 
 ```powershell
 cd services/api
@@ -80,16 +62,9 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Verify in another window:
+### 3. Install & start Frontend (`apps/web`)
 
-```powershell
-Invoke-RestMethod http://127.0.0.1:8000/api/v1/health
-Invoke-RestMethod http://127.0.0.1:8000/api/v1/experiments
-```
-
-### 3. Run the frontend
-
-In a separate PowerShell window:
+In a second PowerShell window:
 
 ```powershell
 cd apps/web
@@ -97,132 +72,80 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173` in Chrome or Edge.
+Open **`http://localhost:5173`** in Chrome or Edge.
 
-Typecheck and production build:
+### 4. Run Automated Tests & Production Build
 
 ```powershell
-cd apps/web
+# Backend (48 tests; Sarvam calls mocked — zero credits spent)
+cd services/api
+.\.venv\Scripts\python.exe -m pytest -v
+
+# Frontend (parser, breadboard solver, React UI states, typecheck, Vite build)
+cd ..\..\apps\web
+npm run test:parser
+npm run test:breadboard
+npm run test:ui
 npm run typecheck
 npm run build
 ```
 
-### 4. Run backend tests
+---
 
-```powershell
-cd services/api
-.\.venv\Scripts\python.exe -m pytest -v
-```
+## Try It Without Hardware (Virtual Simulator)
 
-The default SQLite database is `services/api/benchmate.db` (gitignored).
+1. Open **`http://localhost:5173`** → **Home** → **Open Virtual Simulator**.
+2. In **Lab Workbench**, the amber **SIMULATION MODE** banner stays visible across every tab.
+3. Click **`Measure Circuit (20 Samples)`** on the 3D interactive breadboard → verify LED glows and chart plots ~`2.30 mA`.
+4. Click **`Calibrate Healthy Baseline`** → green healthy band (`1.50–3.10 mA`) appears on chart (`LED_PATH_OK`).
+5. Click **`Unplug 1 Wire`** (or click any wire + **`Delete Wire`**, or click **`Flip LED (+/−)`**) → click **`Test Fault Reading (20 Samples)`** → LED turns off, chart drops to ~`0.02 mA`, rule warns `LED_NO_CURRENT` with cautious uncertainty wording.
+6. Reconnect the wire (or click **`Reset Wiring`**) → click **`Measure Circuit (20 Samples)`** → chart returns to healthy band (`LED_PATH_OK`).
+7. Ask **BenchMate AI Tutor** in English (`en-IN`) or Telugu (`te-IN`) by text or voice (≤25 s) → click **`Listen (Bulbul Voice)`**.
+8. Open **Challenge** → **`Verify Repair`** (`PASS — Current Recovery Verified`) and **Report** (`SIMULATION`, `VERIFIED RECOVERY`, `Export JSON`, `Print Report`).
+9. Click **`End Session`** before switching to a real ESP32.
 
-### 5. Smoke test session creation
+---
 
-```powershell
-$session = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/sessions `
-  -ContentType "application/json" `
-  -Body '{"experiment_id":"led-current-path","mode":"physical","locale":"en-IN"}'
-$session
-Invoke-RestMethod "http://127.0.0.1:8000/api/v1/sessions/$($session.id)"
-```
+## Physical ESP32-WROOM-32 Bring-Up (Flash, Connect & Calibrate)
 
-## Hardware — read before wiring anything
+> Default pin map in [firmware/esp32/board_pins.h](firmware/esp32/board_pins.h) assumes classic **ESP32-WROOM-32 DevKit V1** only. Confirm silkscreen labels (`18`/`D18`, `34`/`D34`, `27`/`D27`, `35`/`D35`, `3V3`, `GND`) before wiring.
 
-**Board:** the default pin map assumes a classic **ESP32-WROOM-32 DevKit V1**. Identify your exact board/chip first. If it is ESP32-S3, C3, C6 or another variant, update `firmware/esp32/board_pins.h` and the wiring table before connecting components.
+1. **Wire with USB unplugged:** `GPIO18 → 470 Ω resistor (mandatory) → LED anode (long leg) → LED cathode (short leg) → sense node → 100 Ω shunt → GND`; connect `sense node → GPIO34`. Never apply 5 V to any ESP32 pin.
+2. **Flash firmware:** Install **ArduinoJson 6.x**, open `firmware/esp32/benchmate_esp32.ino` alongside `board_pins.h`, select your ESP32 board and COM port, flash, confirm `boot` ACK and advancing JSONL telemetry at `115200` baud, then **close Serial Monitor**.
+3. **Connect & calibrate:** On **Home** click **Start Physical Lab** → **Connect Device** → **Connect ESP32 (115200)**. Follow the 5-step guided bar: propose & confirm `SET_LED_ON`, collect ≥20 stable ON samples, save baseline, turn output OFF, open one jumper, re-test (`LED_NO_CURRENT`), restore jumper, verify recovery (`LED_PATH_OK`).
 
-**Safety rules (non-negotiable):**
+### Physical Hardware Acceptance Status
 
-- 3.3 V logic only. Never put 5 V on an ESP32 GPIO/ADC input.
-- The 470 Ω current-limiting resistor is **mandatory**. Never bypass or remove it; never short the output.
-- LED circuit: GPIO18 → 470 Ω → LED anode → LED cathode → sense node → 100 Ω shunt → ESP32 GND; sense node → GPIO34.
-- Keep LED output OFF while changing breadboard wiring.
-- No mains, motors, batteries or unknown external supplies in this MVP.
-- Create open-path faults only while the LED output is OFF.
+- **H-01** Connect board, allow serial, device ID & FW visible — **NOT RUN**
+- **H-02** LED output OFF reads near zero — **NOT RUN**
+- **H-03** Healthy LED ON reads stable current within calibrated band — **NOT RUN**
+- **H-04** Controlled open path (output OFF while unplugging) reads `LED_NO_CURRENT` — **NOT RUN**
+- **H-05** Restored jumper returns to calibrated healthy band (`LED_PATH_OK`) — **NOT RUN**
+- **H-06** Unplug USB marks telemetry stale within 2 s — **NOT RUN**
+- **H-07** Push button changes live telemetry state — **NOT RUN**
+- **H-08** Potentiometer changes `pot_raw` ADC reading — **NOT RUN**
+- **H-09** Over-limit condition turns output OFF and locks retest until inspected — **NOT RUN**
 
-**Default pin map (classic ESP32-WROOM-32 DevKit V1):**
+---
 
-| ESP32 pin | Connection | Purpose |
-|---|---|---|
-| GPIO18 | via 470 Ω to LED anode | LED test output |
-| GPIO34 | sense node (LED cathode / shunt top) | current-sense ADC input |
-| GPIO27 | button to GND (`INPUT_PULLUP`) | learner input |
-| GPIO35 | potentiometer wiper (outer pins to 3V3/GND) | analog input |
-| 3V3 / GND | common supply and ground | circuit reference |
+## 90-Second Demo Script
 
-Current estimate: `current_ma = sense_mV / shunt_ohms` (e.g. 230 mV across 100 Ω ≈ 2.3 mA). Calibrate a healthy baseline from at least 20 stable samples with a known-good circuit; do not hardcode a universal healthy band.
+- **0–10 s:** Show the problem (students stuck with a non-glowing LED circuit) and BenchMate's promise: diagnose from measurements, never guesses.
+- **10–25 s:** Ask a Telugu or English voice question (`Saaras v4` transcript preview) and show `Sarvam 105B` grounded answer + `Bulbul v4 Flash` audio playback.
+- **25–45 s:** Show the `PHYSICAL DEVICE` (or clearly stated `SIMULATION`) badge, measured shunt voltage/current chart, calibrated band, and deterministic rule (`LED_NO_CURRENT` with cautious uncertainty wording).
+- **45–65 s:** With LED output OFF, restore the open jumper/wire and confirm the next test.
+- **65–80 s:** Show fresh readings returning to the healthy band (`LED_PATH_OK`), `Challenge → Verify Repair`, and the before/after `Report`.
+- **80–90 s:** Highlight the three Sarvam integrations and **Learn a New Skill** track fit.
 
-Bring-up sequence: confirm board marking → update `board_pins.h` if needed → wire with USB disconnected → inspect for shorts → compile and flash with LED defaulting OFF → open serial monitor at 115200 baud and confirm valid JSON telemetry → connect via Chrome/Edge Web Serial → confirm the `PHYSICAL DEVICE` badge, device ID, advancing sequence and fresh timestamps → calibrate → run closed-loop test.
+---
 
-See `docs/HARDWARE_CHECKLIST.md` for the full wiring, safety, calibration and acceptance checklist.
+## Hackathon & GitHub Submission Checklist
 
-## Sarvam integration (backend only)
-
-All Sarvam calls happen in `services/api`; the key never reaches the browser.
-
-| Product | Endpoint | Model | Purpose |
-|---|---|---|---|
-| Saaras v4 | `POST https://api.sarvam.ai/speech-to-text` | `saaras:v4` | voice transcription (≤30 s clips) |
-| Sarvam 105B | `POST https://api.sarvam.ai/v2/chat/completions` | `sarvam-105b` | tutoring/reasoning from evidence packet |
-| Bulbul v4 Flash | `POST https://api.sarvam.ai/text-to-speech` | `bulbul:v4-flash` | spoken response, explicit valid speaker |
-
-Configure in `.env`:
-
-```
-SARVAM_API_KEY=replace_with_your_key
-SARVAM_STT_MODEL=saaras:v4
-SARVAM_CHAT_MODEL=sarvam-105b
-SARVAM_TTS_MODEL=bulbul:v4-flash
-SARVAM_TTS_SPEAKER_TE=<valid te-IN v4 speaker from catalogue>
-SARVAM_TTS_SPEAKER_EN=<valid en-IN v4 speaker from catalogue>
-```
-
-Select Telugu and English speakers explicitly from the official Bulbul v4 voice catalogue. Handle `403`, `400`, `429`, `503` and `402` separately; bounded exponential backoff for `429`/`503`; do not retry `402`. No Sarvam call per telemetry sample — only on learner turns or short final speech responses.
-
-See `MASTER_SPEC.md` Section 7 for full request shapes, error handling and credit-efficient call policy.
-
-## Testing
-
-- Backend unit tests: `cd services/api && .\.venv\Scripts\python.exe -m pytest -v`
-- Required coverage areas: telemetry validation, stale detection, current calculation, calibration, diagnosis, tool allow-list, Sarvam adapter integration tests with mocked HTTP, plus one manual live API smoke test.
-- Physical acceptance tests (H-01…H-10) are listed in `MASTER_SPEC.md` Section 10.3 and run only against real hardware after a verified physical data path exists.
-- Simulator validation is recorded separately from physical hardware validation.
-
-## Definition of done (hackathon)
-
-A clean browser session can:
-
-1. Connect a real, correctly identified ESP32.
-2. Display live physical telemetry with a `PHYSICAL DEVICE` badge.
-3. Record and transcribe a short Telugu or English question.
-4. Return an evidence-based Sarvam 105B response.
-5. Require learner confirmation for any test command.
-6. Observe an open path as low current without overclaiming its cause.
-7. Verify current recovery after restoration.
-8. Play Bulbul speech.
-9. Generate a report distinguishing physical measurements from simulation.
-
-## Verification checklist (not yet complete)
-
-- [ ] Exact ESP32 board variant identified and pin map verified.
-- [ ] Physical telemetry works at 115200 baud.
-- [ ] Healthy current baseline calibrated with a real circuit.
-- [ ] Open-path fault detected without overclaiming exact cause.
-- [ ] Repair verified with fresh measurements.
-- [ ] Saaras v4, Sarvam 105B and Bulbul v4 Flash integrations work.
-- [ ] Simulator values always labelled as `SIMULATION`.
-- [ ] API key absent from frontend, `localStorage` and Git history.
-- [ ] Backend unit tests pass.
-- [ ] Hardware validation recorded separately from simulator validation.
-
-## License
-
-Choose and add a license before publishing the repository. Do not imply an open-source license until one is actually included.
-
-## Reference documents
-
-- `MASTER_SPEC.md` — complete product specification, PRD and engineering requirements.
-- `AGENTS.md` — coding-agent execution order and non-negotiable constraints.
-- `docs/SETUP_WINDOWS.md` — Windows PowerShell setup for Phase 1.
-- `docs/HARDWARE_CHECKLIST.md` — wiring, safety, calibration and physical checks.
-- `docs/DEMO_SCRIPT.md` — 90-second judge demonstration.
-- Sarvam API docs: https://docs.sarvam.ai/ (Saaras STT, Chat Completions V2, Bulbul TTS, voice catalogue).
+- [x] Track: **Learn a New Skill**
+- [x] Backend-only `SARVAM_API_KEY`; `.env` gitignored and absent from Git history and frontend bundle
+- [x] Three live-verified Sarvam products (`saaras:v4`, `sarvam-105b` V2, `bulbul:v4-flash`)
+- [x] Automated tests passing (48 backend + 23 frontend) and production build verified
+- [x] Clear separation between `PHYSICAL DEVICE` and `SIMULATION` modes
+- [ ] Physical ESP32-WROOM-32 hardware acceptance tests (H-01 to H-09) recorded
+- [ ] Choose and add a `LICENSE` file before final public submission
+- [ ] Record 90-second demo video and submit via official Discord instructions before deadline
