@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { benchmateApi } from "../api/client";
-import type { ChatTurnRecord, SessionLocale, TutorTurnResponse } from "../api/types";
+import {
+  SUPPORTED_LANGUAGES,
+  type ChatTurnRecord,
+  type SessionLocale,
+  type TutorTurnResponse,
+} from "../api/types";
 
 const MAX_RECORD_SECONDS = 25;
 
@@ -10,11 +15,21 @@ interface TutorPanelProps {
   onPendingTestCreated: () => void;
 }
 
-const STARTER_PROMPTS: Array<{ label: string; text: string; locale?: SessionLocale }> = [
-  { label: "Why isn't my LED glowing?", text: "Why is my LED not glowing?" },
-  { label: "What should I do next?", text: "What should I do next with my circuit?" },
-  { label: "Explain my reading in Telugu", text: "నా సర్క్యూట్ రీడింగ్‌ను తెలుగులో సులభంగా వివరించండి.", locale: "te-IN" },
-];
+function getStarterPrompts(locale: SessionLocale): Array<{ label: string; text: string; locale?: SessionLocale }> {
+  const targetLang =
+    locale === "en-IN"
+      ? SUPPORTED_LANGUAGES.find((l) => l.code === "te-IN")!
+      : SUPPORTED_LANGUAGES.find((l) => l.code === locale) ?? SUPPORTED_LANGUAGES[0];
+  return [
+    { label: "Why isn't my LED glowing?", text: "Why is my LED not glowing?" },
+    { label: "What should I do next?", text: "What should I do next with my circuit?" },
+    {
+      label: `Explain in ${targetLang.englishName}`,
+      text: targetLang.explainPrompt,
+      locale: targetLang.code,
+    },
+  ];
+}
 
 export function TutorPanel({
   sessionId,
@@ -49,6 +64,24 @@ export function TutorPanel({
 
   useEffect(() => {
     let active = true;
+    // Reset per-session chat UI state cleanly whenever switching sessions.
+    setTurns([]);
+    setLatestReply(null);
+    setError(null);
+    setTranscriptMeta(null);
+    setInput("");
+    setAudioUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+    if (timerRef.current !== null) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    if (recorderRef.current && recorderRef.current.state !== "inactive") {
+      recorderRef.current.stop();
+    }
+    setRecording(false);
     benchmateApi
       .listTurns(sessionId)
       .then((rows) => {
@@ -64,13 +97,23 @@ export function TutorPanel({
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [turns.length, busy]);
 
+  // Revoke previous object URL when audioUrl changes or unmounts (never stop active recording!).
   useEffect(() => {
     return () => {
-      if (timerRef.current !== null) window.clearInterval(timerRef.current);
-      streamRef.current?.getTracks().forEach((t) => t.stop());
       if (audioUrl) URL.revokeObjectURL(audioUrl);
     };
   }, [audioUrl]);
+
+  // Stop timer and release microphone stream only on component unmount.
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) window.clearInterval(timerRef.current);
+      if (recorderRef.current && recorderRef.current.state !== "inactive") {
+        recorderRef.current.stop();
+      }
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
 
   const stopRecording = useCallback(() => {
     if (timerRef.current !== null) {
@@ -94,10 +137,31 @@ export function TutorPanel({
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
       chunksRef.current = [];
-      const recorder = new MediaRecorder(stream);
+      const preferredMime =
+        typeof MediaRecorder.isTypeSupported === "function" &&
+        MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+          ? "audio/webm;codecs=opus"
+          : typeof MediaRecorder.isTypeSupported === "function" &&
+              MediaRecorder.isTypeSupported("audio/webm")
+            ? "audio/webm"
+            : "";
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
       recorderRef.current = recorder;
       startedAtRef.current = Date.now();
       setRecordSeconds(0);
+
+      recorder.onerror = () => {
+        if (timerRef.current !== null) {
+          window.clearInterval(timerRef.current);
+          timerRef.current = null;
+        }
+        stream.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+        setRecording(false);
+        setError("Voice recording encountered an error. Please try again or type your question.");
+      };
 
       recorder.ondataavailable = (ev) => {
         if (ev.data.size > 0) chunksRef.current.push(ev.data);
@@ -118,7 +182,7 @@ export function TutorPanel({
         void benchmateApi
           .transcribeVoice(sessionId, blob, {
             mode: sttMode,
-            languageCode: locale === "te-IN" ? "te-IN" : "en-IN",
+            languageCode: locale,
             durationSeconds: elapsed,
           })
           .then((res) => {
@@ -230,6 +294,7 @@ export function TutorPanel({
   );
 
   const visibleTurns = turns.filter((t) => t.text.trim().length > 0);
+  const starterPrompts = getStarterPrompts(locale);
 
   return (
     <section
@@ -254,7 +319,7 @@ export function TutorPanel({
               <span className="ai-live-pill">AI ASSISTANT</span>
             </div>
             <p className="ai-subtitle">
-              Reads your live circuit evidence · Replies in English or Telugu
+              Reads your live circuit evidence · 11 Indian languages &amp; English
             </p>
           </div>
         </div>
@@ -269,8 +334,11 @@ export function TutorPanel({
             value={locale}
             onChange={(e) => setLocale(e.target.value as SessionLocale)}
           >
-            <option value="en-IN">English (en-IN)</option>
-            <option value="te-IN">Telugu (te-IN)</option>
+            {SUPPORTED_LANGUAGES.map((lang) => (
+              <option key={lang.code} value={lang.code}>
+                {lang.englishName} — {lang.nativeName} ({lang.code})
+              </option>
+            ))}
           </select>
           <label htmlFor="tutor-stt-mode" className="sr-only">
             Transcription mode
@@ -316,10 +384,10 @@ export function TutorPanel({
             <h3>Ask me anything about your circuit</h3>
             <p className="muted small">
               I check your actual shunt current, calibration band, and diagnostic rule — never guesses.
-              Pick a starter question below or speak in Telugu/English.
+              Pick a starter question below or speak in any of 11 supported languages.
             </p>
             <div className="ai-starter-grid">
-              {STARTER_PROMPTS.map((chip) => (
+              {starterPrompts.map((chip) => (
                 <button
                   key={chip.label}
                   type="button"
@@ -398,7 +466,7 @@ export function TutorPanel({
       {/* Quick chips even after chat started */}
       {visibleTurns.length > 0 && (
         <div className="ai-quick-row">
-          {STARTER_PROMPTS.map((chip) => (
+          {starterPrompts.map((chip) => (
             <button
               key={chip.label}
               type="button"
@@ -421,7 +489,7 @@ export function TutorPanel({
           ref={inputRef}
           id="tutor-input"
           rows={3}
-          placeholder="Ask BenchMate AI in English or Telugu… (Enter to send, Shift+Enter for new line)"
+          placeholder="Ask BenchMate AI in any of 11 languages… (Enter to send, Shift+Enter for new line)"
           value={input}
           onChange={(e) => {
             setInput(e.target.value);

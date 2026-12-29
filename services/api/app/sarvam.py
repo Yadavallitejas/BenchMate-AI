@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 
-from app.config import Settings
+from app.config import SUPPORTED_LOCALES, TTS_SPEAKER_ENV_MAP, Settings
 
 logger = logging.getLogger("benchmate.sarvam")
 
@@ -319,7 +319,16 @@ class SarvamClient:
                 files={"file": (filename or "recording.webm", audio_bytes, normalized_mime)},
             ),
         )
-        body = response.json()
+        try:
+            body = response.json()
+        except ValueError as exc:
+            raise SarvamUpstreamError(
+                "Saaras response was not valid JSON.",
+                status_code=response.status_code,
+                latency_ms=latency_ms,
+            ) from exc
+        if not isinstance(body, dict):
+            raise SarvamUpstreamError("Saaras response JSON was not an object.", latency_ms=latency_ms)
         transcript = body.get("transcript")
         if not isinstance(transcript, str):
             raise SarvamUpstreamError("Saaras response did not include a string transcript.", latency_ms=latency_ms)
@@ -369,7 +378,16 @@ class SarvamClient:
                 json=payload,
             ),
         )
-        body = response.json()
+        try:
+            body = response.json()
+        except ValueError as exc:
+            raise SarvamUpstreamError(
+                "Sarvam V2 chat response was not valid JSON.",
+                status_code=response.status_code,
+                latency_ms=latency_ms,
+            ) from exc
+        if not isinstance(body, dict):
+            raise SarvamUpstreamError("Sarvam V2 chat response JSON was not an object.", latency_ms=latency_ms)
         choices = body.get("choices")
         if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
             raise SarvamUpstreamError("Sarvam V2 chat response missing choices.", latency_ms=latency_ms)
@@ -400,15 +418,16 @@ class SarvamClient:
             raise SarvamBadRequestError(
                 f"TTS text exceeds REST limit of {MAX_TTS_CHARS} characters.", status_code=400
             )
-        if language_code not in ("te-IN", "en-IN"):
+        if language_code not in SUPPORTED_LOCALES:
             raise SarvamBadRequestError(
-                f"Unsupported TTS language_code '{language_code}'. Use 'te-IN' or 'en-IN'.",
+                f"Unsupported TTS language_code '{language_code}'. "
+                f"Supported: {', '.join(SUPPORTED_LOCALES)}.",
                 status_code=400,
             )
 
         speaker = self._settings.get_tts_speaker(language_code)
         if not speaker:
-            env_name = "SARVAM_TTS_SPEAKER_TE" if language_code == "te-IN" else "SARVAM_TTS_SPEAKER_EN"
+            env_name = TTS_SPEAKER_ENV_MAP[language_code][1]
             raise SarvamConfigError(
                 f"{env_name} is not configured with a valid Bulbul v4 voice catalogue ID. "
                 "Select one from https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/voices "
@@ -432,7 +451,16 @@ class SarvamClient:
                 json=payload,
             ),
         )
-        body = response.json()
+        try:
+            body = response.json()
+        except ValueError as exc:
+            raise SarvamUpstreamError(
+                "Bulbul TTS response was not valid JSON.",
+                status_code=response.status_code,
+                latency_ms=latency_ms,
+            ) from exc
+        if not isinstance(body, dict):
+            raise SarvamUpstreamError("Bulbul TTS response JSON was not an object.", latency_ms=latency_ms)
         audios = body.get("audios")
         if not isinstance(audios, list) or not audios or not isinstance(audios[0], str):
             raise SarvamUpstreamError("Bulbul TTS response did not return base64 audio.", latency_ms=latency_ms)

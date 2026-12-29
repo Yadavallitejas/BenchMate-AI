@@ -1,21 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { API_BASE_URL, ApiError, benchmateApi, getSessionEventsWsUrl } from "./api/client";
-import type {
-  AckV1,
-  AllowedTestCode,
-  CalibrationRecord,
-  DiagnosticResult,
-  ExperimentSummary,
-  HealthResponse,
-  SessionLocale,
-  SessionMode,
-  SessionReportResponse,
-  SessionResponse,
-  SimulatorScenarioId,
-  SimulatorScenarioInfo,
-  TelemetryIngestResponse,
-  TelemetryV1,
-  TestRunResponse,
+import {
+  SUPPORTED_LANGUAGES,
+  type AckV1,
+  type AllowedTestCode,
+  type CalibrationRecord,
+  type DiagnosticResult,
+  type ExperimentSummary,
+  type HealthResponse,
+  type SessionLocale,
+  type SessionMode,
+  type SessionReportResponse,
+  type SessionResponse,
+  type SimulatorScenarioId,
+  type SimulatorScenarioInfo,
+  type TelemetryIngestResponse,
+  type TelemetryV1,
+  type TestRunResponse,
 } from "./api/types";
 import { ChallengeView } from "./components/ChallengeView";
 import { CircuitSchematic } from "./components/CircuitSchematic";
@@ -195,9 +196,13 @@ export function App() {
       if (savedId) {
         try {
           const restored = await benchmateApi.getSession(savedId);
-          setActiveSession(restored);
-          setCalibration(restored.calibration);
-          void refreshSessionArtifacts(restored.id);
+          if (restored.status === "completed") {
+            window.sessionStorage.removeItem(LAST_SESSION_KEY);
+          } else {
+            setActiveSession(restored);
+            setCalibration(restored.calibration);
+            void refreshSessionArtifacts(restored.id);
+          }
         } catch {
           window.sessionStorage.removeItem(LAST_SESSION_KEY);
         }
@@ -383,6 +388,17 @@ export function App() {
         setTestRuns([]);
         setReport(null);
         setChartSamples([]);
+        setAckLog([]);
+        setSerialStats({
+          validFrames: 0,
+          acks: 0,
+          malformed: 0,
+          unknown: 0,
+          duplicates: 0,
+          backendRejected: 0,
+        });
+        setInspectOutputOff(false);
+        setInspectResistor(false);
         setBreadboardState(createHealthyStarterState());
         setSimScenarioId("healthy_led_path");
         setSimLedOn(false);
@@ -415,6 +431,17 @@ export function App() {
       setTestRuns([]);
       setReport(null);
       setChartSamples([]);
+      setAckLog([]);
+      setSerialStats({
+        validFrames: 0,
+        acks: 0,
+        malformed: 0,
+        unknown: 0,
+        duplicates: 0,
+        backendRejected: 0,
+      });
+      setInspectOutputOff(false);
+      setInspectResistor(false);
       setSimLedOn(false);
       navigate("home");
     } catch (err) {
@@ -484,6 +511,7 @@ export function App() {
         setSimLedOn(false);
         if (clearCalibration) {
           setChartSamples([]);
+          setBreadboardState(createHealthyStarterState());
         }
         await refreshSessionArtifacts(activeSession.id);
       } catch (err) {
@@ -841,7 +869,7 @@ export function App() {
                 <ol className="safety-list small muted">
                   <li>Pick <strong>Open Virtual Simulator</strong> (no hardware needed) or <strong>Start Physical Lab</strong> (with ESP32).</li>
                   <li>Follow the 5-step guide at the top of <strong>Lab Workbench</strong> — it highlights what to click next.</li>
-                  <li>Ask the Tutor in Telugu/English and open the <strong>Report</strong> tab for your proof.</li>
+                  <li>Ask the Tutor in any of 11 Indian languages (or English) and open the <strong>Report</strong> tab for your proof.</li>
                 </ol>
               </div>
               <div className="meta-box">
@@ -872,14 +900,20 @@ export function App() {
                     value={locale}
                     onChange={(event) => setLocale(event.target.value as SessionLocale)}
                   >
-                    <option value="en-IN">English (en-IN)</option>
-                    <option value="te-IN">Telugu (te-IN)</option>
+                    {SUPPORTED_LANGUAGES.map((lang) => (
+                      <option key={lang.code} value={lang.code}>
+                        {lang.englishName} — {lang.nativeName} ({lang.code})
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
 
               {backendState === "loading" && (
-                <div className="state-box">Loading experiments from {API_BASE_URL}…</div>
+                <div className="state-box">
+                  Loading experiments from {API_BASE_URL}… (First visit after idle can take 30–50 s
+                  while the free server wakes up.)
+                </div>
               )}
 
               {backendState === "online" && experiments.length === 0 && (

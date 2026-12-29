@@ -20,6 +20,20 @@ from app.schemas import (
 )
 from app.service import LabService
 
+LANGUAGE_NAMES: dict[str, str] = {
+    "en-IN": "English (India)",
+    "hi-IN": "Hindi",
+    "bn-IN": "Bengali",
+    "gu-IN": "Gujarati",
+    "kn-IN": "Kannada",
+    "ml-IN": "Malayalam",
+    "mr-IN": "Marathi",
+    "od-IN": "Odia",
+    "pa-IN": "Punjabi",
+    "ta-IN": "Tamil",
+    "te-IN": "Telugu",
+}
+
 ALLOWED_PROPOSAL_CODES: tuple[TutorProposalCode, ...] = (
     "CHECK_LED_POLARITY",
     "CHECK_JUMPER",
@@ -50,7 +64,7 @@ Strict safety and integrity rules:
 3. For low/zero current with LED output ON, state ONLY that the monitored current path is not conducting as expected. Never claim the LED is reversed vs disconnected vs a bad jumper from current alone.
 4. Never advise removing/bypassing the mandatory 470-ohm current-limiting resistor, shorting outputs, using mains voltage, or putting 5 V on an ESP32 pin.
 5. You cannot control hardware directly. You may only call read-only tools or propose_next_test using CHECK_LED_POLARITY, CHECK_JUMPER, or REPEAT_CURRENT_SAMPLE. Proposals become pending learner suggestions only.
-6. Reply concisely in plain natural language in the requested language_code (English for en-IN, Telugu or Telugu-English code-mix for te-IN). Do NOT output raw JSON, markdown fences, or internal snake_case field names like rule_code, button_pressed, pot_raw_adc, or sample_age_seconds — phrase them naturally for a student (e.g., "LED output is ON", "current is 2.30 mA").
+6. Reply concisely in plain natural language in the requested language_code (English for en-IN; native script or natural code-mix with English technical terms for hi-IN, bn-IN, gu-IN, kn-IN, ml-IN, mr-IN, od-IN, pa-IN, ta-IN, or te-IN). Do NOT output raw JSON, markdown fences, or internal snake_case field names like rule_code, button_pressed, pot_raw_adc, or sample_age_seconds — phrase them naturally for a student (e.g., "LED output is ON", "current is 2.30 mA").
 7. Always base your numbers on the latest Evidence Packet in this turn; never repeat stale numbers from earlier messages."""
 
 TUTOR_TOOLS: list[dict[str, Any]] = [
@@ -125,6 +139,7 @@ def _build_evidence_packet(
         "experiment_id": session.experiment_id,
         "experiment_title": exp.definition.title if exp else session.experiment_id,
         "language_code": language_code,
+        "language_name": LANGUAGE_NAMES.get(language_code, language_code),
         "telemetry_source": session.mode,
         "source_label": report.data_source_label,
         "device_id": session.device_id,
@@ -265,7 +280,9 @@ def _parse_structured_reply(
             "Compare fresh shunt measurements before and after each circuit change.",
         )
 
-    response_text = str(data.get("response_text") or raw_content).strip()
+    # Never leak raw JSON back to the learner when response_text is blank/empty.
+    raw_response_text = data.get("response_text")
+    response_text = raw_response_text.strip() if isinstance(raw_response_text, str) else ""
     certainty = str(data.get("certainty") or fallback_diagnosis.certainty)
     if certainty not in ("confirmed", "likely", "unknown"):
         certainty = fallback_diagnosis.certainty
@@ -407,7 +424,26 @@ class TutorService:
                 default_test_code=proposed_code,
             )
             if not response_text.strip():
-                response_text = raw_content
+                fallback = _deterministic_fallback_response(
+                    packet=packet,
+                    diagnosis=diagnosis,
+                    language_code=language_code,
+                    reason=(
+                        "Model returned a blank response_text field. "
+                        "Showing deterministic evidence-based guidance instead."
+                    ),
+                    pending_test=pending_test,
+                    latency_ms=int((time.monotonic() - start) * 1000),
+                    request_id=final_result.request_id,
+                )
+                self._lab_service.add_chat_turn(
+                    session_id=session_id,
+                    role="assistant",
+                    text=fallback.response_text,
+                    language_code=language_code,
+                    sarvam_request_id=final_result.request_id,
+                )
+                return fallback
 
             self._lab_service.add_chat_turn(
                 session_id=session_id,

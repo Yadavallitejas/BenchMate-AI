@@ -1,5 +1,93 @@
 export type SessionMode = "physical" | "simulation";
-export type SessionLocale = "en-IN" | "te-IN";
+export type SessionLocale =
+  | "en-IN"
+  | "hi-IN"
+  | "bn-IN"
+  | "gu-IN"
+  | "kn-IN"
+  | "ml-IN"
+  | "mr-IN"
+  | "od-IN"
+  | "pa-IN"
+  | "ta-IN"
+  | "te-IN";
+
+export interface SupportedLanguageInfo {
+  code: SessionLocale;
+  englishName: string;
+  nativeName: string;
+  explainPrompt: string;
+}
+
+export const SUPPORTED_LANGUAGES: readonly SupportedLanguageInfo[] = [
+  {
+    code: "en-IN",
+    englishName: "English",
+    nativeName: "English",
+    explainPrompt: "Explain my current circuit reading clearly in simple English.",
+  },
+  {
+    code: "hi-IN",
+    englishName: "Hindi",
+    nativeName: "हिन्दी",
+    explainPrompt: "मेरी सर्किट रीडिंग को सरल हिन्दी में समझाइए।",
+  },
+  {
+    code: "bn-IN",
+    englishName: "Bengali",
+    nativeName: "বাংলা",
+    explainPrompt: "আমার সার্কিটের রিডিং সহজ বাংলায় বুঝিয়ে বলুন।",
+  },
+  {
+    code: "gu-IN",
+    englishName: "Gujarati",
+    nativeName: "ગુજરાતી",
+    explainPrompt: "મારા સર્કિટના રીડિંગને સરળ ગુજરાતીમાં સમજાવો.",
+  },
+  {
+    code: "kn-IN",
+    englishName: "Kannada",
+    nativeName: "ಕನ್ನಡ",
+    explainPrompt: "ನನ್ನ ಸರ್ಕ್ಯೂಟ್ ರೀಡಿಂಗ್ ಅನ್ನು ಸರಳ ಕನ್ನಡದಲ್ಲಿ ವಿವರಿಸಿ.",
+  },
+  {
+    code: "ml-IN",
+    englishName: "Malayalam",
+    nativeName: "മലയാളം",
+    explainPrompt: "എന്റെ സർക്യൂട്ട് റീഡിംഗ് ലളിതമായ മലയാളത്തിൽ വിശദീകരിക്കൂ.",
+  },
+  {
+    code: "mr-IN",
+    englishName: "Marathi",
+    nativeName: "मराठी",
+    explainPrompt: "माझ्या सर्किटचे रीडिंग सोप्या मराठीत समजावून सांगा.",
+  },
+  {
+    code: "od-IN",
+    englishName: "Odia",
+    nativeName: "ଓଡ଼ିଆ",
+    explainPrompt: "ମୋ ସର୍କିଟ ରିଡିଂକୁ ସରଳ ଓଡ଼ିଆରେ ବୁଝାନ୍ତୁ।",
+  },
+  {
+    code: "pa-IN",
+    englishName: "Punjabi",
+    nativeName: "ਪੰਜਾਬੀ",
+    explainPrompt: "ਮੇਰੀ ਸਰਕਟ ਰੀਡਿੰਗ ਨੂੰ ਸੌਖੀ ਪੰਜਾਬੀ ਵਿੱਚ ਸਮਝਾਓ।",
+  },
+  {
+    code: "ta-IN",
+    englishName: "Tamil",
+    nativeName: "தமிழ்",
+    explainPrompt: "எனது சர்க்யூட் ரீடிங்கை எளிய தமிழில் விளக்குங்கள்.",
+  },
+  {
+    code: "te-IN",
+    englishName: "Telugu",
+    nativeName: "తెలుగు",
+    explainPrompt: "నా సర్క్యూట్ రీడింగ్‌ను తెలుగులో సులభంగా వివరించండి.",
+  },
+];
+
 export type SessionStatus = "created" | "active" | "completed";
 
 export type DiagnosticState =

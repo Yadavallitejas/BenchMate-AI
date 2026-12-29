@@ -59,7 +59,10 @@ CREATE TABLE IF NOT EXISTS sessions (
     experiment_id TEXT NOT NULL,
     device_id TEXT NULL,
     mode TEXT NOT NULL CHECK (mode IN ('physical', 'simulation')),
-    locale TEXT NOT NULL CHECK (locale IN ('en-IN', 'te-IN')),
+    locale TEXT NOT NULL CHECK (locale IN (
+        'en-IN', 'hi-IN', 'bn-IN', 'gu-IN', 'kn-IN',
+        'ml-IN', 'mr-IN', 'od-IN', 'pa-IN', 'ta-IN', 'te-IN'
+    )),
     status TEXT NOT NULL,
     calibration_json TEXT NULL,
     safety_latch_json TEXT NULL,
@@ -135,6 +138,58 @@ def _ensure_column(conn: sqlite3.Connection, table: str, column: str, definition
         conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
 
+def _migrate_sessions_locale_check(conn: sqlite3.Connection) -> None:
+    """Upgrade legacy 2-locale ('en-IN','te-IN') CHECK constraint to all 11 Sarvam languages."""
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sessions'"
+    ).fetchone()
+    if row is None or not row["sql"]:
+        return
+    if "'hi-IN'" in row["sql"] and "'od-IN'" in row["sql"]:
+        return
+    # PRAGMA foreign_keys = OFF only takes effect outside an open transaction in SQLite.
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys = OFF;")
+    try:
+        conn.execute(
+            """
+            CREATE TABLE sessions_new (
+                id TEXT PRIMARY KEY,
+                experiment_id TEXT NOT NULL,
+                device_id TEXT NULL,
+                mode TEXT NOT NULL CHECK (mode IN ('physical', 'simulation')),
+                locale TEXT NOT NULL CHECK (locale IN (
+                    'en-IN', 'hi-IN', 'bn-IN', 'gu-IN', 'kn-IN',
+                    'ml-IN', 'mr-IN', 'od-IN', 'pa-IN', 'ta-IN', 'te-IN'
+                )),
+                status TEXT NOT NULL,
+                calibration_json TEXT NULL,
+                safety_latch_json TEXT NULL,
+                started_at TEXT NOT NULL,
+                ended_at TEXT NULL,
+                FOREIGN KEY (experiment_id) REFERENCES experiments(id)
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO sessions_new (
+                id, experiment_id, device_id, mode, locale, status,
+                calibration_json, safety_latch_json, started_at, ended_at
+            )
+            SELECT
+                id, experiment_id, device_id, mode, locale, status,
+                calibration_json, safety_latch_json, started_at, ended_at
+            FROM sessions
+            """
+        )
+        conn.execute("DROP TABLE sessions;")
+        conn.execute("ALTER TABLE sessions_new RENAME TO sessions;")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_started_at ON sessions(started_at DESC);")
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON;")
+
+
 def connect_sqlite(sqlite_path: str) -> sqlite3.Connection:
     if sqlite_path != ":memory:":
         Path(sqlite_path).parent.mkdir(parents=True, exist_ok=True)
@@ -150,8 +205,9 @@ def init_db(sqlite_path: str) -> None:
     conn = connect_sqlite(sqlite_path)
     try:
         conn.executescript(SCHEMA_SQL)
-        # Lightweight forward migration for Phase 1 SQLite files.
+        # Lightweight forward migrations for earlier SQLite files.
         _ensure_column(conn, "sessions", "safety_latch_json", "TEXT NULL")
+        _migrate_sessions_locale_check(conn)
         for exp in SEED_EXPERIMENTS:
             conn.execute(
                 """

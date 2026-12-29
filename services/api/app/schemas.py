@@ -8,7 +8,19 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 SessionMode = Literal["physical", "simulation"]
-SessionLocale = Literal["en-IN", "te-IN"]
+SessionLocale = Literal[
+    "en-IN",
+    "hi-IN",
+    "bn-IN",
+    "gu-IN",
+    "kn-IN",
+    "ml-IN",
+    "mr-IN",
+    "od-IN",
+    "pa-IN",
+    "ta-IN",
+    "te-IN",
+]
 SessionStatus = Literal["created", "active", "completed"]
 
 DiagnosticState = Literal[

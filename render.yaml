@@ -19,10 +19,28 @@ services:
         value: sarvam-105b
       - key: SARVAM_TTS_MODEL
         value: bulbul:v4-flash
-      - key: SARVAM_TTS_SPEAKER_TE
-        value: kavitha_te_conversation
       - key: SARVAM_TTS_SPEAKER_EN
         value: aparna_en_edtech
+      - key: SARVAM_TTS_SPEAKER_HI
+        value: aditya_hi_conversational
+      - key: SARVAM_TTS_SPEAKER_BN
+        value: arnab_bn_conversation
+      - key: SARVAM_TTS_SPEAKER_GU
+        value: bhavik_gu_conversation
+      - key: SARVAM_TTS_SPEAKER_KN
+        value: chaitra_kn_conversation
+      - key: SARVAM_TTS_SPEAKER_ML
+        value: anagha_ml_companion
+      - key: SARVAM_TTS_SPEAKER_MR
+        value: ishita_mr_conversational
+      - key: SARVAM_TTS_SPEAKER_OD
+        value: jyotirmayee_or_edtech
+      - key: SARVAM_TTS_SPEAKER_PA
+        value: anand_pa_conversation
+      - key: SARVAM_TTS_SPEAKER_TA
+        value: arun_ta_customer
+      - key: SARVAM_TTS_SPEAKER_TE
+        value: kavitha_te_conversation
       - key: SARVAM_API_KEY
         sync: false
       - key: FRONTEND_ORIGIN

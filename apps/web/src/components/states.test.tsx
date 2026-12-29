@@ -357,4 +357,19 @@ test("TutorPanel renders prominent AI chat branding, starter prompts, and contro
   assert.match(html, /Why isn&#x27;t my LED glowing\?|Why isn't my LED glowing\?/);
   assert.match(html, /Ask AI Tutor/);
   assert.match(html, /Speak \(≤25 s\)/);
+  for (const code of [
+    "en-IN",
+    "hi-IN",
+    "bn-IN",
+    "gu-IN",
+    "kn-IN",
+    "ml-IN",
+    "mr-IN",
+    "od-IN",
+    "pa-IN",
+    "ta-IN",
+    "te-IN",
+  ]) {
+    assert.ok(html.includes(`value="${code}"`), `Missing language option ${code}`);
+  }
 });

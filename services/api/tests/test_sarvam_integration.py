@@ -409,3 +409,136 @@ def test_tutor_falls_back_when_model_returns_empty_content(tmp_path: Path) -> No
         assert body["fallback_used"] is True
         assert body["response_text"].strip() != ""
         assert "empty reply" in (body["fallback_reason"] or "").lower()
+
+
+def test_tutor_handles_blank_json_response_text_and_non_json_200(tmp_path: Path) -> None:
+    def blank_json_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "id": "chat-blank-json",
+                "model": "sarvam-105b",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": json.dumps({"response_text": "   "})},
+                    }
+                ],
+            },
+        )
+
+    settings = _settings(tmp_path)
+    sarvam = SarvamClient(settings, transport=httpx.MockTransport(blank_json_handler), sleep_fn=_noop_sleep)
+    with TestClient(create_app(settings, sarvam_client=sarvam)) as client:
+        sid = _create_session(client)
+        resp = client.post(
+            f"/api/v1/sessions/{sid}/turn",
+            json={"message": "Explain my circuit", "language_code": "en-IN"},
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["fallback_used"] is True
+        assert "{" not in body["response_text"]
+
+    def html_200_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="<html>gateway glitch</html>", headers={"content-type": "text/html"})
+
+    sarvam_html = SarvamClient(settings, transport=httpx.MockTransport(html_200_handler), sleep_fn=_noop_sleep)
+    with TestClient(create_app(settings, sarvam_client=sarvam_html)) as client:
+        sid = _create_session(client)
+        resp = client.post(
+            f"/api/v1/sessions/{sid}/turn",
+            json={"message": "Explain my circuit", "language_code": "en-IN"},
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["fallback_used"] is True
+        assert "not valid json" in (body["fallback_reason"] or "").lower()
+
+
+def test_all_11_sarvam_languages_and_legacy_sqlite_migration(tmp_path: Path) -> None:
+    import sqlite3
+
+    from app.config import DEFAULT_TTS_SPEAKERS, SUPPORTED_LOCALES
+    from app.db import init_db
+
+    # 1. Legacy 2-locale SQLite DB migrates cleanly without losing existing sessions.
+    legacy_db = tmp_path / "legacy.db"
+    conn = sqlite3.connect(str(legacy_db))
+    conn.executescript(
+        """
+        CREATE TABLE experiments (
+            id TEXT PRIMARY KEY,
+            code TEXT NOT NULL UNIQUE,
+            version TEXT NOT NULL,
+            definition_json TEXT NOT NULL
+        );
+        INSERT INTO experiments VALUES ('led-current-path', 'LED_CURRENT_PATH', '1.0', '{}');
+        CREATE TABLE sessions (
+            id TEXT PRIMARY KEY,
+            experiment_id TEXT NOT NULL,
+            device_id TEXT NULL,
+            mode TEXT NOT NULL CHECK (mode IN ('physical', 'simulation')),
+            locale TEXT NOT NULL CHECK (locale IN ('en-IN', 'te-IN')),
+            status TEXT NOT NULL,
+            calibration_json TEXT NULL,
+            started_at TEXT NOT NULL,
+            ended_at TEXT NULL,
+            FOREIGN KEY (experiment_id) REFERENCES experiments(id)
+        );
+        INSERT INTO sessions VALUES (
+            '00000000-0000-0000-0000-000000000001', 'led-current-path', NULL, 'simulation',
+            'te-IN', 'active', NULL, '2026-12-25T00:00:00+00:00', NULL
+        );
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    init_db(str(legacy_db))
+
+    seen_tts: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/text-to-speech"
+        payload = json.loads(request.content.decode("utf-8"))
+        seen_tts.append((payload["language_code"], payload["speaker"]))
+        return httpx.Response(200, json={"request_id": "tts-11", "audios": ["UklGRg=="]})
+
+    # Omit explicit speaker overrides to confirm verified defaults work for all 11 languages.
+    settings = Settings(
+        database_url=f"sqlite:///{legacy_db.as_posix()}",
+        sarvam_api_key="mock-key-never-real",
+    )
+    sarvam = SarvamClient(settings, transport=httpx.MockTransport(handler), sleep_fn=_noop_sleep)
+    with TestClient(create_app(settings, sarvam_client=sarvam)) as client:
+        # Existing pre-migration session still accessible.
+        existing = client.get("/api/v1/sessions/00000000-0000-0000-0000-000000000001")
+        assert existing.status_code == 200
+        assert existing.json()["locale"] == "te-IN"
+
+        # Invalid locale still rejected with 422.
+        invalid = client.post(
+            "/api/v1/sessions",
+            json={"experiment_id": "led-current-path", "mode": "simulation", "locale": "fr-FR"},
+        )
+        assert invalid.status_code == 422
+
+        # Every one of the 11 official languages creates a session and synthesizes with its verified speaker.
+        assert len(SUPPORTED_LOCALES) == 11
+        for code in SUPPORTED_LOCALES:
+            s_resp = client.post(
+                "/api/v1/sessions",
+                json={"experiment_id": "led-current-path", "mode": "simulation", "locale": code},
+            )
+            assert s_resp.status_code == 201, f"Failed for locale {code}: {s_resp.text}"
+            sid = s_resp.json()["id"]
+            tts_resp = client.post(
+                f"/api/v1/sessions/{sid}/speech",
+                json={"text": "Test reading 2.3 mA", "language_code": code},
+            )
+            assert tts_resp.status_code == 200, f"TTS failed for {code}: {tts_resp.text}"
+            assert tts_resp.json()["speaker"] == DEFAULT_TTS_SPEAKERS[code]
+
+    assert len(seen_tts) == 11

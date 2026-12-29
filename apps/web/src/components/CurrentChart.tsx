@@ -36,8 +36,9 @@ export function CurrentChart({ samples, calibration, mode, isStale }: CurrentCha
   const bandTop = calibration?.band_high_ma ?? 0;
   const overLimit = calibration?.over_limit_ma ?? 12.0;
 
-  // Dynamic clean Y-axis scale keeping healthy ~2.3 mA easy to read (unless high current arrives).
-  const yMax = Math.max(4.0, Math.ceil(Math.max(maxSample, bandTop) * 1.25));
+  // Dynamic clean Y-axis scale rounded to an even step so tick labels are exact.
+  const rawMax = Math.max(4.0, Math.ceil(Math.max(maxSample, bandTop) * 1.25));
+  const yMax = rawMax <= 4 ? 4 : rawMax % 2 === 0 ? rawMax : rawMax + 1;
   const showSafetyLine = overLimit <= yMax * 1.05;
 
   const yToPx = (ma: number) => PAD_T + PLOT_H - (Math.max(0, Math.min(yMax, ma)) / yMax) * PLOT_H;
@@ -124,7 +125,7 @@ export function CurrentChart({ samples, calibration, mode, isStale }: CurrentCha
                     fill="#64748b"
                     fontFamily="ui-monospace, monospace"
                   >
-                    {t.toFixed(1)}
+                    {Number.isInteger(t) ? t.toFixed(0) : t.toFixed(1)}
                   </text>
                 </g>
               );

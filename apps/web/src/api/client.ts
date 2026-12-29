@@ -48,7 +48,7 @@ export class ApiError extends Error {
 async function requestJson<T>(
   path: string,
   init: RequestInit = {},
-  timeoutMs = 6000
+  timeoutMs = 15000
 ): Promise<T> {
   const controller = new AbortController();
   const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
@@ -98,8 +98,9 @@ async function requestJson<T>(
 }
 
 export const benchmateApi = {
-  getHealth: () => requestJson<HealthResponse>("/api/v1/health"),
-  listExperiments: () => requestJson<ExperimentSummary[]>("/api/v1/experiments"),
+  // Generous timeout on initial health check so free-tier Render cold starts (30-50 s) succeed cleanly.
+  getHealth: () => requestJson<HealthResponse>("/api/v1/health", {}, 45000),
+  listExperiments: () => requestJson<ExperimentSummary[]>("/api/v1/experiments", {}, 25000),
   createSession: (payload: SessionCreateRequest) =>
     requestJson<SessionResponse>("/api/v1/sessions", {
       method: "POST",
@@ -198,7 +199,7 @@ export const benchmateApi = {
         method: "POST",
         body: JSON.stringify(payload),
       },
-      25000
+      30000
     ),
   synthesizeSpeech: (sessionId: string, payload: { text: string; language_code: SessionLocale }) =>
     requestJson<SpeechResponse>(
@@ -207,7 +208,7 @@ export const benchmateApi = {
         method: "POST",
         body: JSON.stringify(payload),
       },
-      25000
+      30000
     ),
   transcribeVoice: async (
     sessionId: string,
@@ -224,7 +225,8 @@ export const benchmateApi = {
       formData.append("duration_seconds", options.durationSeconds.toFixed(2));
     }
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 25000);
+    const timeoutMs = 30000;
+    const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await fetch(
         `${API_BASE_URL}/api/v1/sessions/${encodeURIComponent(sessionId)}/voice/transcribe`,
@@ -249,6 +251,12 @@ export const benchmateApi = {
       return (await response.json()) as TranscribeResponse;
     } catch (err) {
       if (err instanceof ApiError) throw err;
+      if (err instanceof DOMException && err.name === "AbortError") {
+        throw new ApiError(
+          "timeout",
+          `Voice transcription timed out after ${timeoutMs} ms. Please try a shorter clip or type your question.`
+        );
+      }
       throw new ApiError("offline", `Failed to reach transcription endpoint at ${API_BASE_URL}.`);
     } finally {
       window.clearTimeout(timeoutId);

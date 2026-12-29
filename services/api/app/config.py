@@ -20,6 +20,50 @@ DEFAULT_LOCALHOST_ORIGINS: tuple[str, ...] = (
     "http://127.0.0.1:5173",
 )
 
+SUPPORTED_LOCALES: tuple[str, ...] = (
+    "en-IN",
+    "hi-IN",
+    "bn-IN",
+    "gu-IN",
+    "kn-IN",
+    "ml-IN",
+    "mr-IN",
+    "od-IN",
+    "pa-IN",
+    "ta-IN",
+    "te-IN",
+)
+
+# Verified verbatim from https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/voices
+# Note: Odia uses language_code "od-IN" while its catalogue persona IDs use the "or" tag.
+DEFAULT_TTS_SPEAKERS: dict[str, str] = {
+    "en-IN": "aparna_en_edtech",
+    "hi-IN": "aditya_hi_conversational",
+    "bn-IN": "arnab_bn_conversation",
+    "gu-IN": "bhavik_gu_conversation",
+    "kn-IN": "chaitra_kn_conversation",
+    "ml-IN": "anagha_ml_companion",
+    "mr-IN": "ishita_mr_conversational",
+    "od-IN": "jyotirmayee_or_edtech",
+    "pa-IN": "anand_pa_conversation",
+    "ta-IN": "arun_ta_customer",
+    "te-IN": "kavitha_te_conversation",
+}
+
+TTS_SPEAKER_ENV_MAP: dict[str, tuple[str, str]] = {
+    "en-IN": ("sarvam_tts_speaker_en", "SARVAM_TTS_SPEAKER_EN"),
+    "hi-IN": ("sarvam_tts_speaker_hi", "SARVAM_TTS_SPEAKER_HI"),
+    "bn-IN": ("sarvam_tts_speaker_bn", "SARVAM_TTS_SPEAKER_BN"),
+    "gu-IN": ("sarvam_tts_speaker_gu", "SARVAM_TTS_SPEAKER_GU"),
+    "kn-IN": ("sarvam_tts_speaker_kn", "SARVAM_TTS_SPEAKER_KN"),
+    "ml-IN": ("sarvam_tts_speaker_ml", "SARVAM_TTS_SPEAKER_ML"),
+    "mr-IN": ("sarvam_tts_speaker_mr", "SARVAM_TTS_SPEAKER_MR"),
+    "od-IN": ("sarvam_tts_speaker_od", "SARVAM_TTS_SPEAKER_OD"),
+    "pa-IN": ("sarvam_tts_speaker_pa", "SARVAM_TTS_SPEAKER_PA"),
+    "ta-IN": ("sarvam_tts_speaker_ta", "SARVAM_TTS_SPEAKER_TA"),
+    "te-IN": ("sarvam_tts_speaker_te", "SARVAM_TTS_SPEAKER_TE"),
+}
+
 _PLACEHOLDER_MARKERS = (
     "replace_me",
     "replace_with_",
@@ -57,9 +101,18 @@ class Settings(BaseSettings):
     sarvam_stt_model: str = Field(default="saaras:v4")
     sarvam_chat_model: str = Field(default="sarvam-105b")
     sarvam_tts_model: str = Field(default="bulbul:v4-flash")
-    # Must be explicitly configured from the official Bulbul v4 voice catalogue; never invented.
-    sarvam_tts_speaker_te: str | None = Field(default=None)
+    # Explicit Bulbul v4 voice catalogue IDs (verified defaults used when unset; placeholders rejected).
     sarvam_tts_speaker_en: str | None = Field(default=None)
+    sarvam_tts_speaker_hi: str | None = Field(default=None)
+    sarvam_tts_speaker_bn: str | None = Field(default=None)
+    sarvam_tts_speaker_gu: str | None = Field(default=None)
+    sarvam_tts_speaker_kn: str | None = Field(default=None)
+    sarvam_tts_speaker_ml: str | None = Field(default=None)
+    sarvam_tts_speaker_mr: str | None = Field(default=None)
+    sarvam_tts_speaker_od: str | None = Field(default=None)
+    sarvam_tts_speaker_pa: str | None = Field(default=None)
+    sarvam_tts_speaker_ta: str | None = Field(default=None)
+    sarvam_tts_speaker_te: str | None = Field(default=None)
     sarvam_timeout_seconds: float = Field(default=20.0, gt=0.5, le=60.0)
     sarvam_max_retries: int = Field(default=2, ge=0, le=3)
 
@@ -99,8 +152,13 @@ class Settings(BaseSettings):
         return self.sarvam_api_key.get_secret_value().strip()
 
     def get_tts_speaker(self, language_code: str) -> str | None:
-        raw = self.sarvam_tts_speaker_te if language_code == "te-IN" else self.sarvam_tts_speaker_en
+        entry = TTS_SPEAKER_ENV_MAP.get(language_code)
+        if entry is None:
+            return None
+        attr_name, _env_name = entry
+        raw = getattr(self, attr_name, None)
+        if raw is None:
+            return DEFAULT_TTS_SPEAKERS.get(language_code)
         if _is_placeholder(raw):
             return None
-        assert raw is not None
         return raw.strip()

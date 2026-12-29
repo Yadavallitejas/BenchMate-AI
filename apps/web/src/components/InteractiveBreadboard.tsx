@@ -598,6 +598,7 @@ export function InteractiveBreadboard({
           className="bb-svg"
           onPointerMove={handleSvgPointerMove}
           onPointerUp={handleSvgPointerUp}
+          onPointerCancel={handleSvgPointerUp}
           onClick={() => {
             setWireStart(null);
             setSelectedWireId(null);
@@ -898,6 +899,24 @@ export function InteractiveBreadboard({
               <g
                 key={wire.id}
                 className={isReadOnlyGuide ? "" : "bb-wire"}
+                role={isReadOnlyGuide ? undefined : "button"}
+                tabIndex={isReadOnlyGuide ? undefined : 0}
+                aria-label={
+                  isReadOnlyGuide
+                    ? undefined
+                    : `Jumper wire from ${wire.from} to ${wire.to}. Press Enter to select, Delete to remove.`
+                }
+                aria-pressed={isReadOnlyGuide ? undefined : isSelected}
+                onKeyDown={(e) => {
+                  if (isReadOnlyGuide) return;
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setSelectedWireId(wire.id);
+                    setSelectedCompId(null);
+                    setWireStart(null);
+                  }
+                }}
                 onClick={(e) => {
                   e.stopPropagation();
                   if (!isReadOnlyGuide) {
