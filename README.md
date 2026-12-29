@@ -6,7 +6,8 @@ BenchMate AI is a multilingual, ESP32-connected practical electronics laboratory
 
 - **Hackathon track:** Learn a New Skill
 - **Participation:** Solo
-- **Languages:** Telugu (`te-IN`) and English (`en-IN`), including Telugu-English code-mix voice input
+- **Live deployment:** [benchmate-ai.vercel.app](https://benchmate-ai.vercel.app) (Vercel Free) · Backend: `https://benchmate-api.onrender.com` (Render Free, `/api/v1/health`)
+- **Languages (11 supported):** English (`en-IN`), Hindi (`hi-IN`), Bengali (`bn-IN`), Gujarati (`gu-IN`), Kannada (`kn-IN`), Malayalam (`ml-IN`), Marathi (`mr-IN`), Odia (`od-IN`), Punjabi (`pa-IN`), Tamil (`ta-IN`), and Telugu (`te-IN`), including code-mix voice input
 - **Sarvam products integrated (backend-only):**
   - **Saaras v4** (`saaras:v4`) — speech-to-text (`POST https://api.sarvam.ai/speech-to-text`)
   - **Sarvam 105B** (`sarvam-105b`) — reasoning/tutoring (`POST https://api.sarvam.ai/v2/chat/completions`, V2)
@@ -17,7 +18,7 @@ BenchMate AI is a multilingual, ESP32-connected practical electronics laboratory
 ## Problem, Solution & Innovation
 
 - **Problem:** Beginners can watch electronics tutorials but get stuck when a real breadboard circuit fails. Generic chatbots guess causes without live electrical evidence and cannot verify whether a fix worked.
-- **Solution:** BenchMate reads measured shunt voltage from an ESP32 (or a clearly labelled deterministic virtual simulator), computes current deterministically (`I_mA = sense_mV / 100`), explains evidence and uncertainty via Sarvam 105B in Telugu or English, proposes safe allow-listed checks requiring explicit learner confirmation, and verifies recovery with fresh readings.
+- **Solution:** BenchMate reads measured shunt voltage from an ESP32 (or a clearly labelled deterministic virtual simulator), computes current deterministically (`I_mA = sense_mV / 100`), explains evidence and uncertainty via Sarvam 105B in any of 11 supported languages, proposes safe allow-listed checks requiring explicit learner confirmation, and verifies recovery with fresh readings.
 - **Innovation:** Closed-loop practical learning — **measure → diagnose deterministically → explain cautiously → learner-approved action → verify recovery** — with strict separation between `PHYSICAL DEVICE` and `SIMULATION` data sources.
 
 ---
@@ -30,6 +31,28 @@ BenchMate AI is a multilingual, ESP32-connected practical electronics laboratory
 - Near-zero current reports only that the monitored path is not conducting as expected; it never overclaims reversed LED vs disconnected jumper from current alone.
 - Mandatory **470 Ω** series current-limiting resistor and **3.3 V** logic only. Firmware boots LED OFF, enforces a 10 s auto-off timer, and accepts only `ping` and `set_led`.
 - Simulator sessions emit `source="simulation"` with `device_id="sim-benchmate-virtual-01"`, lock out physical device IDs/USB ports, and display a persistent `SIMULATION MODE` banner on every screen and report.
+
+---
+
+## Supported Languages (11 Official Sarvam Languages)
+
+All 11 BCP-47 language codes are accepted across sessions, `saaras:v4` voice transcription, `sarvam-105b` tutoring, and `bulbul:v4-flash` speech synthesis. Legacy 2-locale SQLite databases auto-migrate on startup without losing existing sessions.
+
+| Language | Native | `language_code` | Default `bulbul:v4-flash` Speaker | Env Override | Live TTS Status |
+|---|---|---|---|---|---|
+| English (India) | English | `en-IN` | `aparna_en_edtech` | `SARVAM_TTS_SPEAKER_EN` | Live-verified |
+| Hindi | हिन्दी | `hi-IN` | `aditya_hi_conversational` | `SARVAM_TTS_SPEAKER_HI` | Official catalogue (mock-tested) |
+| Bengali | বাংলা | `bn-IN` | `arnab_bn_conversation` | `SARVAM_TTS_SPEAKER_BN` | Official catalogue (mock-tested) |
+| Gujarati | ગુજરાતી | `gu-IN` | `bhavik_gu_conversation` | `SARVAM_TTS_SPEAKER_GU` | Official catalogue (mock-tested) |
+| Kannada | ಕನ್ನಡ | `kn-IN` | `chaitra_kn_conversation` | `SARVAM_TTS_SPEAKER_KN` | Official catalogue (mock-tested) |
+| Malayalam | മലയാളം | `ml-IN` | `anagha_ml_companion` | `SARVAM_TTS_SPEAKER_ML` | Official catalogue (mock-tested) |
+| Marathi | मराठी | `mr-IN` | `ishita_mr_conversational` | `SARVAM_TTS_SPEAKER_MR` | Official catalogue (mock-tested) |
+| Odia | ଓଡ଼ିଆ | `od-IN` | `jyotirmayee_or_edtech` *(catalogue tag `or`)* | `SARVAM_TTS_SPEAKER_OD` | Official catalogue (mock-tested) |
+| Punjabi | ਪੰਜਾਬੀ | `pa-IN` | `anand_pa_conversation` | `SARVAM_TTS_SPEAKER_PA` | Official catalogue (mock-tested) |
+| Tamil | தமிழ் | `ta-IN` | `arun_ta_customer` | `SARVAM_TTS_SPEAKER_TA` | Official catalogue (mock-tested) |
+| Telugu | తెలుగు | `te-IN` | `kavitha_te_conversation` | `SARVAM_TTS_SPEAKER_TE` | Live-verified |
+
+Speaker IDs are sourced verbatim from `https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/voices` and built into `services/api/app/config.py` as defaults when the corresponding `SARVAM_TTS_SPEAKER_*` variable is unset. Placeholder values (e.g. `replace_with_...`) are explicitly rejected.
 
 ---
 
@@ -50,8 +73,7 @@ Copy-Item .env.example .env
 
 Edit `.env` locally (never commit it) and set:
 - `SARVAM_API_KEY` — your Sarvam subscription key
-- `SARVAM_TTS_SPEAKER_TE` — valid Bulbul v4 Telugu persona ID (e.g. `kavitha_te_conversation`, verified on `docs.sarvam.ai`)
-- `SARVAM_TTS_SPEAKER_EN` — valid Bulbul v4 English persona ID (e.g. `aparna_en_edtech`, verified on `docs.sarvam.ai`)
+- Optional: any `SARVAM_TTS_SPEAKER_*` override from the 11-language table above (verified official defaults are built in when omitted)
 
 ### 2. Install & start Backend (`services/api`)
 
@@ -77,7 +99,7 @@ Open **`http://localhost:5173`** in Chrome or Edge.
 ### 4. Run Automated Tests & Production Build
 
 ```powershell
-# Backend (48 tests; Sarvam calls mocked — zero credits spent)
+# Backend (50 tests; Sarvam calls mocked — zero credits spent)
 cd services/api
 .\.venv\Scripts\python.exe -m pytest -v
 
@@ -100,7 +122,7 @@ npm run build
 4. Click **`Calibrate Healthy Baseline`** → green healthy band (`1.50–3.10 mA`) appears on chart (`LED_PATH_OK`).
 5. Click **`Unplug 1 Wire`** (or click any wire + **`Delete Wire`**, or click **`Flip LED (+/−)`**) → click **`Test Fault Reading (20 Samples)`** → LED turns off, chart drops to ~`0.02 mA`, rule warns `LED_NO_CURRENT` with cautious uncertainty wording.
 6. Reconnect the wire (or click **`Reset Wiring`**) → click **`Measure Circuit (20 Samples)`** → chart returns to healthy band (`LED_PATH_OK`).
-7. Ask **BenchMate AI Tutor** in English (`en-IN`) or Telugu (`te-IN`) by text or voice (≤25 s) → click **`Listen (Bulbul Voice)`**.
+7. Ask **BenchMate AI Tutor** in any of the 11 supported languages by text or voice (≤25 s) → click **`Listen (Bulbul Voice)`**.
 8. Open **Challenge** → **`Verify Repair`** (`PASS — Current Recovery Verified`) and **Report** (`SIMULATION`, `VERIFIED RECOVERY`, `Export JSON`, `Print Report`).
 9. Click **`End Session`** before switching to a real ESP32.
 
@@ -131,7 +153,7 @@ npm run build
 ## 90-Second Demo Script
 
 - **0–10 s:** Show the problem (students stuck with a non-glowing LED circuit) and BenchMate's promise: diagnose from measurements, never guesses.
-- **10–25 s:** Ask a Telugu or English voice question (`Saaras v4` transcript preview) and show `Sarvam 105B` grounded answer + `Bulbul v4 Flash` audio playback.
+- **10–25 s:** Ask a question in Telugu, English, or another supported Indian language (`Saaras v4` transcript preview) and show `Sarvam 105B` grounded answer + `Bulbul v4 Flash` audio playback.
 - **25–45 s:** Show the `PHYSICAL DEVICE` (or clearly stated `SIMULATION`) badge, measured shunt voltage/current chart, calibrated band, and deterministic rule (`LED_NO_CURRENT` with cautious uncertainty wording).
 - **45–65 s:** With LED output OFF, restore the open jumper/wire and confirm the next test.
 - **65–80 s:** Show fresh readings returning to the healthy band (`LED_PATH_OK`), `Challenge → Verify Repair`, and the before/after `Report`.
@@ -143,8 +165,9 @@ npm run build
 
 - [x] Track: **Learn a New Skill**
 - [x] Backend-only `SARVAM_API_KEY`; `.env` gitignored and absent from Git history and frontend bundle
-- [x] Three live-verified Sarvam products (`saaras:v4`, `sarvam-105b` V2, `bulbul:v4-flash`)
-- [x] Automated tests passing (48 backend + 23 frontend) and production build verified
+- [x] Three live-verified Sarvam products (`saaras:v4`, `sarvam-105b` V2, `bulbul:v4-flash`) across 11 official languages (`en-IN` and `te-IN` live-verified; other 9 catalogue-verified and mock-tested)
+- [x] Automated tests passing (50 backend + 23 frontend) and production build verified
+- [x] Deployed live on free HTTPS (`https://benchmate-ai.vercel.app` + `https://benchmate-api.onrender.com`)
 - [x] Clear separation between `PHYSICAL DEVICE` and `SIMULATION` modes
 - [ ] Physical ESP32-WROOM-32 hardware acceptance tests (H-01 to H-09) recorded
 - [ ] Choose and add a `LICENSE` file before final public submission
